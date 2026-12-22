@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../../core/utils/cycle_utils.dart';
+import '../../core/utils/date_utils.dart';
 import '../../data/models/cycle_model.dart';
 import '../../data/models/cycle_prediction_model.dart';
 import '../../data/models/cycle_stats_model.dart';
@@ -31,121 +32,75 @@ class CyclePredictionService {
   // Public pure API
   // ---------------------------------------------------------------------------
 
-  /// Returns a [CyclePredictionModel] for the next cycle, or null if
-  /// [completedCycles] contains fewer than 3 completed (non-null cycleLength)
-  /// entries.
-  ///
-  /// Algorithm:
-  /// 1. Extract cycle lengths from the most-recent completed cycles.
-  /// 2. Compute predicted length via [CycleUtils.predictNextLength] (weighted
-  ///    moving average with weights 3.0, 2.5, 2.0, 1.5, 1.0, 0.5).
-  /// 3. Derive ovulation day -> fertile window via [PhaseCalculator].
-  /// 4. Compute a confidence score in [0.0, 1.0] from cycle count and
-  ///    std-deviation of lengths (lower variance = higher confidence).
-  CyclePredictionModel? predictNextCycle(List<CycleModel> completedCycles) {
-    final lengths = _completedLengths(completedCycles);
-    if (lengths.length < 3) return null;
+  /// The day after the last completed cycle is the start of the *current*
+  /// cycle. Its fertile window precedes the next estimated period.
+  CyclePredictionModel? predictNextCycle(
+    List<CycleModel> completedCycles, {
+    DateTime? currentStart,
+    int? defaultCycleLength,
+    int? defaultPeriodLength,
+  }) {
+    final completed = _onlyCompleted(completedCycles)
+      ..sort((a, b) => a.startDate.compareTo(b.startDate));
+    final lengths = completed.map((c) => c.cycleLength!.toDouble()).toList();
+    final weightedLength = CycleUtils.predictNextLength(lengths);
+    final length = weightedLength?.round() ?? defaultCycleLength;
+    final lastEnd = completed.lastOrNull?.endDate;
+    final start =
+        currentStart ?? (lastEnd == null ? null : _plusDays(lastEnd, 1));
+    if (start == null || length == null) return null;
+    final duration = weightedLength == null
+        ? defaultPeriodLength
+        : _averagePeriodLength(completed).round();
+    // The phase calculator needs at least five days before ovulation.
+    if (length < 20 || duration == null || duration < 1 || duration >= length) {
+      return null;
+    }
 
-    final predictedLengthDouble = CycleUtils.predictNextLength(lengths)!;
-    final predictedLength = predictedLengthDouble.round();
-
-    // Last completed cycle end date anchors the prediction.
-    final lastCycle = _lastCompleted(completedCycles)!;
-    final lastEnd = lastCycle.endDate ?? lastCycle.startDate;
-    final predictedStart = lastEnd.add(const Duration(days: 1));
-
-    // Average period length across completed cycles (fallback to 5 if unknown).
-    final avgPeriodLength = _averagePeriodLength(completedCycles);
-    final predictedEnd = predictedStart.add(
-      Duration(days: (avgPeriodLength - 1).round()),
+    final window = PhaseCalculator.getFertileWindow(
+      PhaseCalculator.getOvulationDay(length),
     );
-
-    // Ovulation and fertile window (from PhaseCalculator).
-    // Guard: predictedLength must be > 14 for getOvulationDay to be valid.
-    final safeCycleLength = predictedLength > 14 ? predictedLength : 28;
-    final ovulationDay = PhaseCalculator.getOvulationDay(safeCycleLength);
-    final fertileWindow = PhaseCalculator.getFertileWindow(ovulationDay);
-
-    final fertileWindowStart =
-        predictedStart.add(Duration(days: fertileWindow.$1 - 1));
-    final fertileWindowEnd =
-        predictedStart.add(Duration(days: fertileWindow.$2 - 1));
-
-    final irregular = CycleUtils.isIrregular(lengths);
-    final confidence = _calculateConfidence(lengths);
-
     return CyclePredictionModel(
-      predictedStart: predictedStart,
-      predictedEnd: predictedEnd,
-      fertileWindowStart: fertileWindowStart,
-      fertileWindowEnd: fertileWindowEnd,
-      confidence: confidence,
-      isIrregular: irregular,
+      predictedStart: _plusDays(start, length),
+      predictedEnd: _plusDays(start, length + duration - 1),
+      fertileWindowStart: _plusDays(start, window.$1 - 1),
+      fertileWindowEnd: _plusDays(start, window.$2 - 1),
+      confidence: weightedLength == null ? 0 : _calculateConfidence(lengths),
+      isIrregular: CycleUtils.isIrregular(lengths),
     );
   }
 
-  /// Generates predictions for the next [count] cycles.
-  ///
-  /// Each successive prediction treats the prior predicted cycle as a
-  /// completed cycle so that the weighted moving average rolls forward
-  /// naturally. Returns an empty list when [completedCycles] has fewer than 3
-  /// completed entries.
+  static DateTime _plusDays(DateTime day, int offset) =>
+      DateTime(day.year, day.month, day.day + offset);
+
+  /// Roll the same forecast forward one cycle at a time.
   List<CyclePredictionModel> predictMultipleCycles(
     List<CycleModel> completedCycles,
     int count,
   ) {
-    assert(count >= 1, 'count must be at least 1');
-
-    final lengths = _completedLengths(completedCycles);
-    if (lengths.length < 3) return [];
-
+    assert(count >= 1);
+    final history = _onlyCompleted(completedCycles).toList()
+      ..sort((a, b) => a.startDate.compareTo(b.startDate));
     final results = <CyclePredictionModel>[];
-
-    // Rolling state: the list of cycle lengths (we append predicted lengths).
-    final rollingLengths = List<double>.from(lengths);
-
-    // Start date anchor for the first prediction.
-    final lastCompleted = _lastCompleted(completedCycles)!;
-    DateTime anchorEnd = lastCompleted.endDate ?? lastCompleted.startDate;
-
-    final avgPeriodLength = _averagePeriodLength(completedCycles);
-
-    for (int i = 0; i < count; i++) {
-      final predictedLengthDouble =
-          CycleUtils.predictNextLength(rollingLengths)!;
-      final predictedLength = predictedLengthDouble.round();
-
-      final predictedStart = anchorEnd.add(const Duration(days: 1));
-      final predictedEnd = predictedStart.add(
-        Duration(days: (avgPeriodLength - 1).round()),
-      );
-
-      final safeCycleLength = predictedLength > 14 ? predictedLength : 28;
-      final ovulationDay = PhaseCalculator.getOvulationDay(safeCycleLength);
-      final fertileWindow = PhaseCalculator.getFertileWindow(ovulationDay);
-
-      final fertileWindowStart =
-          predictedStart.add(Duration(days: fertileWindow.$1 - 1));
-      final fertileWindowEnd =
-          predictedStart.add(Duration(days: fertileWindow.$2 - 1));
-
-      final irregular = CycleUtils.isIrregular(rollingLengths);
-      final confidence = _calculateConfidence(rollingLengths);
-
-      results.add(CyclePredictionModel(
-        predictedStart: predictedStart,
-        predictedEnd: predictedEnd,
-        fertileWindowStart: fertileWindowStart,
-        fertileWindowEnd: fertileWindowEnd,
-        confidence: confidence,
-        isIrregular: irregular,
+    for (var i = 0; i < count; i++) {
+      final prediction = predictNextCycle(history);
+      if (prediction == null) break;
+      results.add(prediction);
+      final start = _plusDays(history.last.endDate!, 1);
+      final end = _plusDays(prediction.predictedStart, -1);
+      history.add(history.last.copyWith(
+        startDate: start,
+        endDate: end,
+        cycleLength:
+            SolaDateUtils.calendarDaysBetween(start, prediction.predictedStart),
+        periodLength: SolaDateUtils.calendarDaysBetween(
+              prediction.predictedStart,
+              prediction.predictedEnd,
+            ) +
+            1,
+        isPredicted: true,
       ));
-
-      // Advance the anchor to the predicted cycle end.
-      anchorEnd = predictedStart.add(Duration(days: predictedLength - 1));
-      rollingLengths.add(predictedLengthDouble);
     }
-
     return results;
   }
 
@@ -165,9 +120,8 @@ class CyclePredictionService {
     final cycles = _onlyCompleted(completedCycles);
     if (cycles.isEmpty) return null;
 
-    final lengths = cycles
-        .map((c) => c.cycleLength!.toDouble())
-        .toList(growable: false);
+    final lengths =
+        cycles.map((c) => c.cycleLength!.toDouble()).toList(growable: false);
 
     final periodLengths = cycles
         .where((c) => c.periodLength != null)
@@ -242,13 +196,6 @@ class CyclePredictionService {
           .map((c) => c.cycleLength!.toDouble())
           .toList(growable: false);
 
-  /// Returns the most recently completed cycle, or null if none.
-  CycleModel? _lastCompleted(List<CycleModel> cycles) {
-    final completed = _onlyCompleted(cycles);
-    if (completed.isEmpty) return null;
-    return completed.last;
-  }
-
   /// Average period length across completed cycles that have a [periodLength].
   /// Falls back to 5.0 days when none have been recorded.
   double _averagePeriodLength(List<CycleModel> cycles) {
@@ -270,8 +217,7 @@ class CyclePredictionService {
     if (lengths.length < 3) return 0.0;
 
     // Count contribution: 3 cycles -> 0.0, 12+ cycles -> 0.5.
-    final countContribution =
-        ((lengths.length - 3) / 9.0).clamp(0.0, 0.5);
+    final countContribution = ((lengths.length - 3) / 9.0).clamp(0.0, 0.5);
 
     // Regularity contribution: stdDev 0 -> 0.5, stdDev 10+ -> 0.0.
     final sd = CycleUtils.stdDev(lengths);

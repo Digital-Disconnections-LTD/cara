@@ -18,148 +18,99 @@ const int kNotificationIdPeriodApproaching = 1000;
 const int kNotificationIdFertileWindow = 2000;
 const int kNotificationIdDailyReminder = 3000;
 
-/// Notification copy -- exact strings from experience.md section 6.
-const String _kPeriodApproachingTitle = 'Period Reminder';
-const String _kPeriodApproachingBody =
-    'Your period may start in about 2 days';
-const String _kFertileWindowTitle = 'Fertile Window';
-const String _kFertileWindowBody = 'You may be entering your fertile window';
-const String _kDailyReminderTitle = 'Daily Check-In';
-const String _kDailyReminderBody = 'How was your day? Tap to log';
-
-/// Orchestrates prediction-based and recurring notification scheduling.
-///
-/// [NotificationScheduler] is the single point of coordination for deciding
-/// *when* and *whether* to schedule a notification. All low-level plugin
-/// calls are delegated to [NotificationService].
-///
-/// Notification IDs (stable constants):
-/// - 1000: period_approaching -- 2 days before predictedStart, at 09:00 local
-/// - 2000: fertile_window -- on fertileWindowStart, at 09:00 local
-/// - 3000: daily_reminder -- recurring daily at user-configured time
-///
-/// Always call [rescheduleAll] after cycle data or preference changes. It
-/// cancels all existing notifications first to prevent duplicates.
+/// Rebuild local reminders whenever the forecast or user preferences change.
 class NotificationScheduler {
   NotificationScheduler({required NotificationService notificationService})
-    : _service = notificationService;
+      : _service = notificationService;
 
   final NotificationService _service;
 
-  // -------------------------------------------------------------------------
-  // Public API
-  // -------------------------------------------------------------------------
+  // Preference and forecast changes can arrive together. Finish cancellation
+  // and replacement in order so an older operation cannot restore a disabled
+  // reminder. Propagate failures to that caller, keeping later edits usable.
+  Future<void> _pending = Future.value();
 
-  /// Schedules a period-approaching notification 2 days before
-  /// [prediction.predictedStart], firing at 09:00 local time.
-  ///
-  /// Silently skips scheduling if the trigger time is already in the past.
-  Future<void> schedulePeriodApproaching(
-    CyclePredictionModel prediction,
+  Future<void> _enqueue(Future<void> Function() change) {
+    final result = _pending.then((_) => change());
+    _pending = result.catchError((Object _) {});
+    return result;
+  }
+
+  Future<void> schedulePeriodApproaching(CyclePredictionModel prediction,
+          {int daysBefore = 5}) =>
+      _scheduleForecast(kNotificationIdPeriodApproaching, 'Your period',
+          prediction.predictedStart, daysBefore);
+
+  Future<void> scheduleFertileWindow(CyclePredictionModel prediction,
+          {int daysBefore = 3}) =>
+      _scheduleForecast(kNotificationIdFertileWindow, 'Your fertile window',
+          prediction.fertileWindowStart, daysBefore);
+
+  Future<void> _scheduleForecast(
+    int id,
+    String subject,
+    DateTime date,
+    int daysBefore,
   ) async {
-    final notificationDate = prediction.predictedStart.subtract(
-      const Duration(days: 2),
-    );
-    final triggerTime = DateTime(
-      notificationDate.year,
-      notificationDate.month,
-      notificationDate.day,
-      9,
-      0,
-    );
-    if (triggerTime.isBefore(DateTime.now())) return;
+    final lead = daysBefore.clamp(0, 7);
+    // Subtract calendar dates rather than elapsed hours across DST.
+    final trigger = DateTime(date.year, date.month, date.day - lead, 9);
+    if (!trigger.isAfter(DateTime.now())) return;
+    final when = switch (lead) {
+      0 => 'today',
+      1 => 'tomorrow',
+      _ => 'in about $lead days',
+    };
     await _service.scheduleNotification(
-      kNotificationIdPeriodApproaching,
-      _kPeriodApproachingTitle,
-      _kPeriodApproachingBody,
-      triggerTime,
+      id,
+      'Calendar reminder',
+      '$subject may start $when.',
+      trigger,
     );
   }
 
-  /// Schedules a fertile-window notification to fire at 09:00 local time on
-  /// [prediction.fertileWindowStart].
-  ///
-  /// Silently skips if the fertile window start is already in the past.
-  Future<void> scheduleFertileWindow(CyclePredictionModel prediction) async {
-    final triggerTime = DateTime(
-      prediction.fertileWindowStart.year,
-      prediction.fertileWindowStart.month,
-      prediction.fertileWindowStart.day,
-      9,
-      0,
-    );
-    if (triggerTime.isBefore(DateTime.now())) return;
-    await _service.scheduleNotification(
-      kNotificationIdFertileWindow,
-      _kFertileWindowTitle,
-      _kFertileWindowBody,
-      triggerTime,
-    );
-  }
+  Future<void> scheduleDailyReminder(TimeOfDay time) =>
+      _service.scheduleDailyNotification(
+        kNotificationIdDailyReminder,
+        'Daily check-in',
+        'How was your day? Tap to log.',
+        time,
+      );
 
-  /// Schedules a recurring daily reminder at [time].
-  ///
-  /// Delegates to [NotificationService.scheduleDailyNotification] which uses
-  /// DateTimeComponents.time so the notification fires every day at the same
-  /// time without requiring a manual reschedule.
-  Future<void> scheduleDailyReminder(TimeOfDay time) async {
-    await _service.scheduleDailyNotification(
-      kNotificationIdDailyReminder,
-      _kDailyReminderTitle,
-      _kDailyReminderBody,
-      time,
-    );
-  }
-
-  /// Cancels all Sola notifications then reschedules based on [prediction]
-  /// and [prefs].
-  ///
-  /// - period_approaching: requires enabled pref + non-null prediction.
-  /// - fertile_window: requires enabled pref + non-null prediction.
-  /// - daily_reminder: requires enabled pref + valid HH:MM timeOfDay string.
-  ///
-  /// Prediction notifications are silently skipped when trigger dates are past.
   Future<void> rescheduleAll(
     CyclePredictionModel? prediction,
     List<NotificationPreferenceModel> prefs,
-  ) async {
-    await cancelAll();
-    final prefMap = <String, NotificationPreferenceModel>{};
-    for (final p in prefs) {
-      prefMap[p.type] = p;
-    }
-
-    final periodPref = prefMap[kNotificationTypePeriodApproaching];
-    if (periodPref != null && periodPref.enabled && prediction != null) {
-      await schedulePeriodApproaching(prediction);
-    }
-
-    final fertilePref = prefMap[kNotificationTypeFertileWindow];
-    if (fertilePref != null && fertilePref.enabled && prediction != null) {
-      await scheduleFertileWindow(prediction);
-    }
-
-    final dailyPref = prefMap[kNotificationTypeDailyReminder];
-    if (dailyPref != null && dailyPref.enabled) {
-      final timeOfDay = _parseTimeOfDay(dailyPref.timeOfDay);
-      if (timeOfDay != null) {
-        await scheduleDailyReminder(timeOfDay);
+  ) {
+    final byType = {for (final pref in prefs) pref.type: pref};
+    return _enqueue(() async {
+      await _cancelManaged();
+      final period = byType[kNotificationTypePeriodApproaching];
+      final fertile = byType[kNotificationTypeFertileWindow];
+      final daily = byType[kNotificationTypeDailyReminder];
+      if (prediction != null && period != null && period.enabled) {
+        await schedulePeriodApproaching(prediction,
+            daysBefore: period.daysBefore ?? 5);
       }
-    }
+      if (prediction != null && fertile != null && fertile.enabled) {
+        await scheduleFertileWindow(prediction,
+            daysBefore: fertile.daysBefore ?? 3);
+      }
+      if (daily != null && daily.enabled) {
+        final time = _parseTimeOfDay(daily.timeOfDay);
+        if (time != null) await scheduleDailyReminder(time);
+      }
+    });
   }
 
-  /// Cancels all Sola-managed notifications by their known IDs.
-  Future<void> cancelAll() async {
+  Future<void> cancelAll() => _enqueue(_cancelManaged);
+
+  Future<void> _cancelManaged() async {
     await Future.wait([
       _service.cancelNotification(kNotificationIdPeriodApproaching),
       _service.cancelNotification(kNotificationIdFertileWindow),
       _service.cancelNotification(kNotificationIdDailyReminder),
     ]);
   }
-
-  // -------------------------------------------------------------------------
-  // Private helpers
-  // -------------------------------------------------------------------------
 
   /// Parses a HH:MM time string into a [TimeOfDay].
   /// Returns null for null or malformed input.

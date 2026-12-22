@@ -32,22 +32,20 @@ class PrivacyPolicyScreen extends StatelessWidget {
             _Section(
               title: 'The short version',
               body:
-                  'Sola knows nothing about you that you haven\'t typed in yourself. '
-                  'Your data never leaves your phone. There is no account to create, '
-                  'no server to talk to, and no company waiting to monetise your cycle data. '
-                  'Everything stays on your device, encrypted.',
+                  'You can track your cycle offline without an account. Cara keeps period logs, '
+                  'notes and predictions on your device. You choose whether to export them.',
             ),
             const SizedBox(height: AppSizes.sectionGap),
             _Section(
-              title: 'What Sola stores',
-              body: 'Sola only saves information you deliberately enter:',
+              title: 'What Cara stores',
+              body: 'Cara stores the following information on this device.',
               bullets: const [
                 'Period start and end dates',
                 'Flow intensity and color notes',
                 'Symptom logs (mood, pain, energy, sleep, and others)',
                 'Free-text daily notes (up to 500 characters)',
                 'Cycle length and period length preferences',
-                'Notification preferences',
+                'Reminder preferences, including whether to show the coffee reminder',
                 'Your PIN (stored as a salted SHA-256 hash, never in plain text)',
               ],
             ),
@@ -55,33 +53,38 @@ class PrivacyPolicyScreen extends StatelessWidget {
             _Section(
               title: 'Where your data lives',
               body:
-                  'All data is stored in a single SQLite database file on your device. '
-                  'That file is encrypted with AES-256 using SQLCipher. The encryption key '
-                  'is generated on first launch, stored in your device\'s secure hardware keystore '
-                  '(Android Keystore or iOS Keychain), and never leaves the device. '
-                  'If you delete the app, the key is deleted with it and the encrypted '
-                  'database becomes permanently unreadable.',
+                  'Cara stores cycle records in an encrypted SQLCipher database on this device. '
+                  'It keeps the database key and PIN verification information in secure storage '
+                  'provided by Android or iOS. Device backup settings may affect what your operating system saves.',
             ),
             const SizedBox(height: AppSizes.sectionGap),
             _Section(
-              title: 'What Sola never does',
-              body: 'These are promises, not fine print:',
+              title: 'What Cara never does',
+              body: 'Tracking works offline.',
               bullets: const [
-                'No internet connection. Sola has no INTERNET permission on Android and no App Transport Security entry on iOS. It literally cannot reach the internet.',
+                'No internet connection is required for tracking, predictions or reminders.',
                 'No analytics. No Firebase, no Mixpanel, no Amplitude, no crash reporters.',
                 'No advertising SDKs of any kind.',
-                'No location data. Sola never asks for or uses your location.',
+                'No location data. Cara never asks for or uses your location.',
                 'No device identifiers. No advertising ID, no IMEI, no MAC address.',
-                'No cloud sync. Your data is never uploaded anywhere, not even encrypted.',
-                'No telemetry. Sola does not phone home, ever.',
-                'No third-party SDKs that collect data. Every dependency is open source and network-silent.',
+                'Cara does not sync cycle records to a cloud service.',
+                'Cara does not collect usage telemetry.',
+                'No cycle data is shared with the store when you choose to leave a tip.',
               ],
+            ),
+            const SizedBox(height: AppSizes.sectionGap),
+            _Section(
+              title: 'Optional support',
+              body:
+                  'Your device’s app store handles coffee tips, including prices, payments and purchase history. '
+                  'The store may use the internet to check available products or finish a transaction. '
+                  'Tips are optional and never change access to tracking.',
             ),
             const SizedBox(height: AppSizes.sectionGap),
             _Section(
               title: 'Notifications',
               body:
-                  'If you enable reminders, Sola schedules local notifications entirely on-device. '
+                  'If you enable reminders, Cara schedules local notifications entirely on-device. '
                   'No notification server is involved. Notifications are generated and delivered '
                   'by your operating system using data already stored locally. '
                   'You can disable all notifications at any time in Settings.',
@@ -89,12 +92,11 @@ class PrivacyPolicyScreen extends StatelessWidget {
             const SizedBox(height: AppSizes.sectionGap),
             _Section(
               title: 'Exporting your data',
-              body:
-                  'You are in complete control of your data. From Settings, '
+              body: 'You are in complete control of your data. From Settings, '
                   'you can generate a CSV or PDF report of your cycle history. '
                   'That file is created locally and shared through your operating system\'s '
                   'standard share sheet, so you choose where it goes. '
-                  'Sola does not keep a copy and does not know where you sent it.',
+                  'Cara does not keep a copy and does not know where you sent it.',
             ),
             const SizedBox(height: AppSizes.sectionGap),
             _Section(
@@ -103,30 +105,27 @@ class PrivacyPolicyScreen extends StatelessWidget {
                   'You can permanently delete all your data at any time from Settings. '
                   'This wipes the encrypted database, deletes the encryption key from secure storage, '
                   'and resets the app to its initial state. The deletion is immediate and irreversible. '
-                  'There is no backup to restore from, because there never was one.',
+                  'This does not remove exported files or your store purchase history.',
             ),
             const SizedBox(height: AppSizes.sectionGap),
             _Section(
               title: 'Children and privacy',
               body:
-                  'Sola is not directed at children under 13. We do not knowingly collect '
-                  'information from children. Because Sola collects nothing at all, '
-                  'this is straightforward: no data from anyone is ever transmitted.',
+                  'Cara is not directed at children under 13. We do not knowingly collect '
+                  'information from children.',
             ),
             const SizedBox(height: AppSizes.sectionGap),
             _Section(
               title: 'Changes to this policy',
               body:
                   'If this policy ever changes, the updated version will be included in '
-                  'the app update. Because no data is collected remotely, we have no way '
-                  'to notify you directly, which is also why you can trust us.',
+                  'the app update.',
             ),
             const SizedBox(height: AppSizes.sectionGap),
             _Section(
               title: 'Contact',
-              body:
-                  'Questions, concerns, or feedback about privacy? '
-                  'Reach us at privacy@sola.app. We read every message.',
+              body: 'Questions, concerns, or feedback about privacy? '
+                  'Contact Digital Disconnections at info@digitaldisconnections.com.',
             ),
             const SizedBox(height: AppSizes.space32),
             _EffectiveDate(),
@@ -181,9 +180,7 @@ class _PrivacyHero extends StatelessWidget {
           ),
           const SizedBox(height: AppSizes.space12),
           Text(
-            'No internet. No cloud. No analytics. No accounts. '
-            'Sola is a privacy-first app in the truest sense. '
-            'It has no capability to collect your data even if it wanted to.',
+            'Track your cycle on this device. No cloud sync, analytics or Cara account.',
             style: AppTypography.body2.copyWith(
               color: AppColors.textSecondary,
               height: 1.6,

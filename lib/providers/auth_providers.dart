@@ -76,8 +76,7 @@ class AuthState {
   }
 
   @override
-  String toString() =>
-      'AuthState(isAuthenticated: $isAuthenticated, '
+  String toString() => 'AuthState(isAuthenticated: $isAuthenticated, '
       'isOnboardingComplete: $isOnboardingComplete, '
       'isLocked: $isLocked)';
 }
@@ -88,14 +87,15 @@ class AuthState {
 /// and seeds [state]. UI mutations are performed via the public methods.
 class AuthStateNotifier extends StateNotifier<AuthState> {
   AuthStateNotifier(this._authService) : super(const AuthState()) {
-    _init();
+    initialized = _init();
   }
 
   final AuthService _authService;
+  late final Future<void> initialized;
 
   Future<void> _init() async {
     final onboarded = await _authService.isOnboardingComplete();
-    state = state.copyWith(isOnboardingComplete: onboarded);
+    if (mounted) state = state.copyWith(isOnboardingComplete: onboarded);
   }
 
   /// Attempts biometric-first authentication (falls back to PIN if not
@@ -129,6 +129,11 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
   /// Marks onboarding complete after PIN setup. Sets session as authenticated.
   void completeOnboarding() {
     state = state.copyWith(isOnboardingComplete: true, isAuthenticated: true);
+  }
+
+  /// Return to first run after the confirmed deletion of all credentials.
+  void resetAfterDeletion() {
+    state = const AuthState();
   }
 
   /// Locks the app session. GoRouter auth guard redirects to /lock.

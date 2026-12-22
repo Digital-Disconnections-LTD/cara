@@ -17,6 +17,9 @@ abstract class MonthData with _$MonthData {
     /// All period log entries for the month, ordered by date ascending.
     @Default([]) List<PeriodLogModel> periodLogs,
 
+    /// Confirmed cycle starts, including setup dates without a flow log.
+    @Default([]) List<DateTime> periodStarts,
+
     /// All symptom entries for the month, ordered by date ascending.
     @Default([]) List<SymptomEntryModel> symptomEntries,
   }) = _MonthData;

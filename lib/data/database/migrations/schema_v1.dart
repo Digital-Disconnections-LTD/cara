@@ -114,25 +114,25 @@ class SchemaV1 {
     final now = DateTime.now().toIso8601String();
 
     await db.batch((batch) {
-      // period_approaching: 2 days before, disabled by default
+      // period_approaching: 5 days before, disabled by default
       batch.insert(
         db.notificationPreferencesTable,
         NotificationPreferencesTableCompanion.insert(
           type: 'period_approaching',
           enabled: const Value(0),
-          daysBefore: const Value(2),
+          daysBefore: const Value(5),
           timeOfDay: const Value(null),
           updatedAt: now,
         ),
       );
 
-      // fertile_window: 0 days before (same day), disabled by default
+      // fertile_window: 3 days before, disabled by default
       batch.insert(
         db.notificationPreferencesTable,
         NotificationPreferencesTableCompanion.insert(
           type: 'fertile_window',
           enabled: const Value(0),
-          daysBefore: const Value(0),
+          daysBefore: const Value(3),
           timeOfDay: const Value(null),
           updatedAt: now,
         ),

@@ -22,13 +22,13 @@ class OnboardingScreen extends ConsumerWidget {
   static const List<_PledgeData> _pledges = [
     _PledgeData(
       icon: Icons.phone_locked_outlined,
-      headline: 'Your data never leaves this device',
+      headline: 'Your cycle stays on this device',
       body:
-          'Everything is stored locally. Sola works completely offline — always.',
+          'Track periods, symptoms and notes offline, right here on your phone.',
     ),
     _PledgeData(
       icon: Icons.wifi_off_outlined,
-      headline: 'No internet. No cloud. No tracking.',
+      headline: 'No cloud sync. No analytics.',
       body:
           'No accounts, no analytics, no data brokers. Your cycle data is yours alone.',
     ),
@@ -117,7 +117,7 @@ class _OnboardingContentState extends State<_OnboardingContent> {
         body: SafeArea(
           child: Column(
           children: [
-            const SizedBox(height: AppSizes.space56),
+            const SizedBox(height: AppSizes.space24),
 
             // App branding header — centered, generous top breathing room.
             Semantics(
@@ -125,7 +125,7 @@ class _OnboardingContentState extends State<_OnboardingContent> {
               child: Column(
                 children: [
                   Text(
-                    'Sola',
+                    'Cara',
                     style: AppTypography.heading1.copyWith(
                       color: AppColors.primary,
                       fontSize: 36,
@@ -138,7 +138,7 @@ class _OnboardingContentState extends State<_OnboardingContent> {
                   Text(
                     'Your cycle. Your data.',
                     style: AppTypography.body2.copyWith(
-                      color: AppColors.textSecondary,
+                      color: AppColors.textPrimary,
                       letterSpacing: 0.8,
                     ),
                     textAlign: TextAlign.center,
@@ -147,7 +147,7 @@ class _OnboardingContentState extends State<_OnboardingContent> {
               ),
             ),
 
-            const SizedBox(height: AppSizes.space56),
+            const SizedBox(height: AppSizes.space24),
 
             // Swipeable privacy pledge cards with parallax icon offset.
             Expanded(
@@ -174,7 +174,7 @@ class _OnboardingContentState extends State<_OnboardingContent> {
               ),
             ),
 
-            const SizedBox(height: AppSizes.space40),
+            const SizedBox(height: AppSizes.space20),
 
             // Animated dot page indicator with pill active dot.
             Semantics(
@@ -185,7 +185,7 @@ class _OnboardingContentState extends State<_OnboardingContent> {
               ),
             ),
 
-            const SizedBox(height: AppSizes.space40),
+            const SizedBox(height: AppSizes.space20),
 
             // Primary action button + optional skip link.
             Padding(
@@ -213,7 +213,7 @@ class _OnboardingContentState extends State<_OnboardingContent> {
                         child: Text(
                           'Skip intro',
                           style: AppTypography.body2.copyWith(
-                            color: AppColors.textSecondary,
+                            color: AppColors.textPrimary,
                           ),
                         ),
                       ),

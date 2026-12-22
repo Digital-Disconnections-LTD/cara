@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_sizes.dart';
 
 /// The four main navigation destinations of the Sola app.
@@ -53,9 +52,9 @@ class SolaBottomNav extends StatelessWidget {
       },
       // Enforce the design-system height.
       height: AppSizes.bottomNavHeight,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       // Subtle primary-tinted indicator behind the selected icon.
-      indicatorColor: AppColors.primary.withAlpha(26),
+      indicatorColor: Theme.of(context).navigationBarTheme.indicatorColor,
       elevation: AppSizes.elevationSheet,
       destinations: const [
         NavigationDestination(

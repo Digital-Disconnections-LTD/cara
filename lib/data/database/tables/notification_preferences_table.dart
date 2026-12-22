@@ -8,8 +8,8 @@ import 'package:drift/drift.dart';
 ///     but a named index is required by the architecture spec.
 ///
 /// Rows seeded at first launch (see schema_v1.dart):
-///   - 'period_approaching' — enabled=0, days_before=2
-///   - 'fertile_window'     — enabled=0, days_before=0
+///   - 'period_approaching' — enabled=0, days_before=5
+///   - 'fertile_window'     — enabled=0, days_before=3
 ///   - 'daily_reminder'     — enabled=0, time_of_day='21:00'
 @TableIndex(name: 'idx_notification_preferences_type', columns: {#type})
 class NotificationPreferencesTable extends Table {

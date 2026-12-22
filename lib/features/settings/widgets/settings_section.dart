@@ -2,24 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_sizes.dart';
-import '../../../core/constants/app_typography.dart';
+
+Color settingsAccent(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+        ? AppColors.lutealPredicted
+        : AppColors.primary;
 
 /// A titled group container for settings rows.
-///
-/// Renders the section [title] in purple uppercase overline text above a
-/// white card-like surface that clips its [children] with rounded corners.
-/// A [Divider] is drawn between each child automatically.
-///
-/// Example:
-/// ```dart
-/// SettingsSection(
-///   title: 'Security',
-///   children: [
-///     SettingsTile(...),
-///     SettingsTile(...),
-///   ],
-/// )
-/// ```
 class SettingsSection extends StatelessWidget {
   const SettingsSection({
     super.key,
@@ -36,43 +25,25 @@ class SettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Section label
-        Padding(
-          padding: const EdgeInsets.only(
-            left: AppSizes.space4,
-            bottom: AppSizes.space8,
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surface.withAlpha(248),
+      borderRadius: BorderRadius.circular(22),
+      shadowColor: AppColors.darkBackground.withAlpha(85),
+      elevation: 2,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Semantics(
+                header: true,
+                child: Text(title, style: theme.textTheme.titleLarge)),
           ),
-          child: Text(
-            title.toUpperCase(),
-            style: AppTypography.overline.copyWith(
-              color: AppColors.primary,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.2,
-            ),
-          ),
-        ),
-        // Tile container
-        Container(
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primary.withAlpha(13),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: _buildDividedChildren(children),
-          ),
-        ),
-      ],
+          ..._buildDividedChildren(children),
+        ],
+      ),
     );
   }
 
@@ -88,7 +59,6 @@ class SettingsSection extends StatelessWidget {
           thickness: 1,
           indent: AppSizes.pagePadding,
           endIndent: 0,
-          color: AppColors.divider,
         ));
       }
     }

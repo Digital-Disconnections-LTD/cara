@@ -10,5 +10,8 @@ void main() {
       const ProviderScope(child: SolaApp()),
     );
     expect(find.byType(MaterialApp), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -5,7 +5,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_sizes.dart';
 import '../../../core/constants/app_typography.dart';
 import '../../../providers/auth_providers.dart';
-import '../../../providers/database_provider.dart';
+import '../../../providers/local_reset_provider.dart';
 import '../../auth/widgets/pin_input.dart';
 import '../../onboarding/widgets/pin_pad.dart';
 import '../../shared/widgets/sola_button.dart';
@@ -19,8 +19,8 @@ enum _DeleteStep { warning, pin }
 /// Step 2 – PIN entry: user must re-enter their PIN to confirm deletion.
 ///
 /// On confirmation:
-///   1. Calls [AuthService.deleteAllData] to wipe PIN and encryption key.
-///   2. Closes the database via ProviderContainer invalidation.
+///   1. Cancels reminders, closes and removes the database.
+///   2. Clears the PIN and encryption key.
 ///   3. Navigates to onboarding (app resets to first-run state).
 ///
 /// Returns true on success, false/null on cancel.
@@ -47,7 +47,6 @@ class _DeleteDataDialogState extends ConsumerState<DeleteDataDialog> {
       _errorMessage = null;
       _pin += digit;
     });
-    if (_pin.length == _maxPin) _handleDelete();
   }
 
   void _onBackspace() {
@@ -66,27 +65,23 @@ class _DeleteDataDialogState extends ConsumerState<DeleteDataDialog> {
     if (_isDeleting) return;
     setState(() => _isDeleting = true);
 
-    final pinManager = ref.read(pinManagerProvider);
-    final valid = await pinManager.verifyPin(_pin);
-    if (!mounted) return;
-
-    if (!valid) {
-      setState(() {
-        _pin = '';
-        _errorMessage = 'Incorrect PIN. All data was NOT deleted.';
-        _isDeleting = false;
-      });
-      _shakeKey.currentState?.shake();
-      return;
-    }
-
     try {
-      final authService = ref.read(authServiceProvider);
-      await authService.deleteAllData();
+      final pinManager = ref.read(pinManagerProvider);
+      final valid = await pinManager.verifyPin(_pin);
       if (!mounted) return;
-      // Invalidate database so the next open re-initialises.
-      ref.invalidate(databaseProvider);
-      Navigator.of(context).pop(true);
+
+      if (!valid) {
+        setState(() {
+          _pin = '';
+          _errorMessage = 'Incorrect PIN. All data was NOT deleted.';
+          _isDeleting = false;
+        });
+        _shakeKey.currentState?.shake();
+        return;
+      }
+
+      await ref.read(localResetProvider).afterVerification();
+      if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -97,17 +92,25 @@ class _DeleteDataDialogState extends ConsumerState<DeleteDataDialog> {
       _shakeKey.currentState?.shake();
     }
   }
+
   @override
   Widget build(BuildContext context) {
-    return Dialog.fullscreen(
-      backgroundColor: AppColors.background,
-      child: SafeArea(
-        child: switch (_step) {
-          _DeleteStep.warning => _buildWarningStep(),
-          _DeleteStep.pin => _buildPinStep(),
-        },
-      ),
-    );
+    return PopScope(
+        canPop: !_isDeleting,
+        child: Dialog.fullscreen(
+          backgroundColor: AppColors.background,
+          child: SafeArea(
+            child: AbsorbPointer(
+              absorbing: _isDeleting,
+              child: SingleChildScrollView(
+                child: switch (_step) {
+                  _DeleteStep.warning => _buildWarningStep(),
+                  _DeleteStep.pin => _buildPinStep(),
+                },
+              ),
+            ),
+          ),
+        ));
   }
 
   Widget _buildWarningStep() {
@@ -167,10 +170,9 @@ class _DeleteDataDialogState extends ConsumerState<DeleteDataDialog> {
           const SizedBox(height: AppSizes.space24),
           Text(
             'You will be taken back to the setup screen. There is no way to recover your data after this.',
-            style:
-                AppTypography.body2.copyWith(color: AppColors.textSecondary),
+            style: AppTypography.body2.copyWith(color: AppColors.textSecondary),
           ),
-          const Spacer(),
+          const SizedBox(height: AppSizes.space24),
           SolaButton(
             label: 'Delete All Data',
             variant: SolaButtonVariant.danger,
@@ -189,6 +191,7 @@ class _DeleteDataDialogState extends ConsumerState<DeleteDataDialog> {
       ),
     );
   }
+
   Widget _buildPinStep() {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return Padding(
@@ -234,8 +237,7 @@ class _DeleteDataDialogState extends ConsumerState<DeleteDataDialog> {
           const SizedBox(height: AppSizes.space8),
           Text(
             'This will permanently delete all your cycle data, notes, and settings.',
-            style:
-                AppTypography.body2.copyWith(color: AppColors.textSecondary),
+            style: AppTypography.body2.copyWith(color: AppColors.textSecondary),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: AppSizes.space32),
@@ -246,11 +248,14 @@ class _DeleteDataDialogState extends ConsumerState<DeleteDataDialog> {
             errorMessage: _errorMessage,
             dotColor: AppColors.error,
           ),
-          const Spacer(),
-          PinPad(onDigit: _onDigit, onBackspace: _onBackspace),
+          const SizedBox(height: AppSizes.space24),
+          ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 290),
+              child: PinPad(onDigit: _onDigit, onBackspace: _onBackspace)),
           const SizedBox(height: AppSizes.space16),
           ElevatedButton(
-            onPressed: _isDeleting ? null : _handleDelete,
+            onPressed:
+                _isDeleting || _pin.length < _minPin ? null : _handleDelete,
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.error,
               foregroundColor: AppColors.surface,

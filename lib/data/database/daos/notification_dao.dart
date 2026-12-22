@@ -31,14 +31,17 @@ class NotificationDao extends DatabaseAccessor<AppDatabase>
   /// keep their existing values. Sets updated_at to the current UTC time.
   ///
   /// [type] must be one of 'period_approaching', 'fertile_window',
-  /// 'daily_reminder' — validated by the database UNIQUE constraint.
+  /// 'daily_reminder'. Missing rows must not silently report success.
   Future<void> updatePreference(
     String type,
     NotificationPreferencesTableCompanion pref,
   ) async {
-    await (update(notificationPreferencesTable)
+    final count = await (update(notificationPreferencesTable)
           ..where((t) => t.type.equals(type)))
-        .write(pref);
+        .write(pref.copyWith(
+      updatedAt: Value(DateTime.now().toUtc().toIso8601String()),
+    ));
+    if (count != 1) throw StateError('Missing reminder preference');
   }
 
   // ---------------------------------------------------------------------------

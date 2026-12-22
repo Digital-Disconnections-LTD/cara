@@ -29,6 +29,8 @@ abstract class RouteNames {
   /// PIN creation step within onboarding.
   static const String pinSetup = '/onboarding/pin';
 
+  static const String duressSetup = '/onboarding/duress';
+
   /// Biometric opt-in step within onboarding (skippable).
   static const String biometricSetup = '/onboarding/biometric';
 

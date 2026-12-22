@@ -12,7 +12,8 @@ dependencies:
 
   # Database - encrypted SQLite ORM
   drift: ^2.31.0
-  sqlcipher_flutter_libs: ^0.7.0
+  sqlite3: ^2.9.4
+  sqlcipher_flutter_libs: 0.6.8  # 0.7.0+eol no longer bundles native SQLCipher.
 
   # State management
   flutter_riverpod: ^3.2.1
@@ -30,10 +31,13 @@ dependencies:
   # Notifications
   flutter_local_notifications: ^20.1.0
   timezone: ^0.10.0
+  flutter_timezone: ^5.1.1
+  in_app_purchase: ^3.2.3
+  in_app_purchase_android: ^0.5.0
 
   # Export
   csv: ^7.1.0
-  pdf: ^3.11.3
+  pdf: 3.11.3  # Keeps image compatible with the archive version supported by Dart 3.10.
   printing: ^5.14.2
   share_plus: ^12.0.1
 
@@ -64,13 +68,10 @@ dev_dependencies:
 
   flutter_lints: ^5.0.0
 
-# flutter_riverpod 3.x includes `test` as a runtime dependency, which conflicts with
-# Flutter 3.38.3 SDK's pin of test_api to 0.7.7. The 0.7.x test_api series is
-# patch-compatible; overriding to allow any 0.7.x lets the resolver pick test 1.29.0
-# (which uses test_api 0.7.9) while keeping flutter_test operational.
-# This is a known workaround for this Flutter/Dart SDK version combination.
+# Flutter 3.38 pins 0.7.7, while Riverpod needs a newer test API.
+# Unbounded 0.7.x selects builds requiring Dart 3.11 on Dart 3.10.
 dependency_overrides:
-  test_api: '>=0.7.7 <0.8.0'
+  test_api: '0.7.9'
 
 flutter:
   uses-material-design: true

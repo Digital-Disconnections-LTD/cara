@@ -18,7 +18,7 @@ import 'pdf_exporter.dart';
 /// Files are written to the app documents directory and shared via the
 /// OS share sheet using share_plus.
 class ExportService {
-  const ExportService({
+  ExportService({
     CsvExporter csvExporter = const CsvExporter(),
     PdfExporter pdfExporter = const PdfExporter(),
   })  : _csvExporter = csvExporter,
@@ -31,19 +31,58 @@ class ExportService {
   static const _filePrefix = 'sola-export';
   static const _reportPrefix = 'sola-report';
 
+  bool _closed = false;
+  final _writers = <Future<File>>{};
+
+  Future<File> _write(Future<File> Function() create) async {
+    if (_closed) throw StateError('Session closed');
+    final writer = create();
+    _writers.add(writer);
+    try {
+      return await writer;
+    } finally {
+      _writers.remove(writer);
+    }
+  }
+
+  /// Wait for any in-flight generation before removing local report copies.
+  /// Only the two filenames emitted by this app are eligible.
+  Future<void> eraseLocalReports() async {
+    _closed = true;
+    await Future.wait(_writers.toList().map((writer) async {
+      try {
+        await writer;
+      } catch (_) {/* Also clear partial output. */}
+    }));
+    final names = RegExp(
+        r'^(sola-export-\d{4}-\d{2}-\d{2}\.csv|sola-report-\d{4}-\d{2}-\d{2}\.pdf)$');
+    final docs = await getApplicationDocumentsDirectory();
+    final temp = await getTemporaryDirectory();
+    for (final dir in [docs, Directory('${temp.path}/share_plus')]) {
+      if (!await dir.exists()) continue;
+      await for (final file in dir.list(followLinks: false)) {
+        if (file is File && names.hasMatch(file.uri.pathSegments.last)) {
+          await file.delete();
+        }
+      }
+    }
+  }
+
   /// Exports data as a UTF-8 BOM CSV file.
   ///
   /// Generates the CSV content in [Isolate.run()], writes the result to
   /// the app documents directory, and returns the [File] handle.
   /// File name format: sola-export-YYYY-MM-DD.csv
-  Future<File> exportCsv(ExportRange range, ExportDataModel data) async {
-    // Run CSV generation in an isolate to avoid blocking the UI
-    final csvContent = await Isolate.run(() => _csvExporter.generate(data));
+  Future<File> exportCsv(ExportRange range, ExportDataModel data) =>
+      _write(() async {
+        // Run CSV generation in an isolate to avoid blocking the UI
+        final exporter = _csvExporter;
+        final csvContent = await Isolate.run(() => exporter.generate(data));
 
-    final file = await _buildOutputFile(ExportFormat.csv);
-    await file.writeAsString(csvContent, encoding: const Utf8Codec());
-    return file;
-  }
+        final file = await _buildOutputFile(ExportFormat.csv);
+        await file.writeAsString(csvContent, encoding: const Utf8Codec());
+        return file;
+      });
 
   /// Exports data as an A4 PDF doctor-ready report.
   ///
@@ -51,15 +90,16 @@ class ExportService {
   /// memory spikes on large datasets (Karla Note 5), writes the result to
   /// the app documents directory, and returns the [File] handle.
   /// File name format: sola-report-YYYY-MM-DD.pdf
-  Future<File> exportPdf(ExportRange range, ExportDataModel data) async {
-    // Run PDF generation in an isolate -- memory-intensive (Karla Note 5)
-    final pdfBytes =
-        await Isolate.run(() => _pdfExporter.generate(data));
+  Future<File> exportPdf(ExportRange range, ExportDataModel data) =>
+      _write(() async {
+        // Run PDF generation in an isolate -- memory-intensive (Karla Note 5)
+        final exporter = _pdfExporter;
+        final pdfBytes = await Isolate.run(() => exporter.generate(data));
 
-    final file = await _buildOutputFile(ExportFormat.pdf);
-    await file.writeAsBytes(pdfBytes);
-    return file;
-  }
+        final file = await _buildOutputFile(ExportFormat.pdf);
+        await file.writeAsBytes(pdfBytes);
+        return file;
+      });
 
   /// Opens the OS share sheet for [file].
   ///
@@ -67,12 +107,13 @@ class ExportService {
   /// No network calls are made -- the file stays on the device until
   /// the user explicitly shares it.
   Future<void> shareFile(File file) async {
+    if (_closed) return;
     final xFile = XFile(
       file.path,
       mimeType: _mimeTypeForPath(file.path),
     );
     await SharePlus.instance.share(
-      ShareParams(files: [xFile], subject: 'Sola Cycle Report'),
+      ShareParams(files: [xFile], subject: 'Cara Cycle Report'),
     );
   }
 
@@ -89,8 +130,7 @@ class ExportService {
     final m = now.month.toString().padLeft(2, '0');
     final d = now.day.toString().padLeft(2, '0');
     final dateStr = '$y-$m-$d';
-    final prefix =
-        format == ExportFormat.csv ? _filePrefix : _reportPrefix;
+    final prefix = format == ExportFormat.csv ? _filePrefix : _reportPrefix;
     final fileName = '$prefix-$dateStr.${format.fileExtension}';
     return File('${dir.path}/$fileName');
   }

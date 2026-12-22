@@ -7,12 +7,13 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_sizes.dart';
 import '../../../core/constants/app_typography.dart';
 import '../../../providers/auth_providers.dart';
+import '../../../providers/local_reset_provider.dart';
 import '../../../navigation/route_names.dart';
 import '../widgets/biometric_prompt.dart';
 import '../widgets/pin_input.dart';
 import '../../shared/widgets/ocean_background/ocean_background.dart';
 
-const int _kMaxPinLength = 4;
+const int _kMaxPinLength = 6;
 const int _kMaxBiometricAttempts = 3;
 
 /// Full-screen lock screen shown on cold start and after the auto-lock timeout.
@@ -28,9 +29,10 @@ class _LockScreenState extends ConsumerState<LockScreen>
   final _shakeKey = GlobalKey<PinInputState>();
   String _pin = '';
   String? _errorMessage;
-  bool _biometricActive = true;
+  bool _biometricActive = false;
+  bool _biometricEnabled = false;
   int _biometricFailures = 0;
-  bool _showPin = false;
+  bool _showPin = true;
   bool _verifying = false;
 
   // Breathing animation for the fingerprint icon.
@@ -42,6 +44,7 @@ class _LockScreenState extends ConsumerState<LockScreen>
   @override
   void initState() {
     super.initState();
+    _checkBiometric();
     _breathController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2000),
@@ -50,6 +53,28 @@ class _LockScreenState extends ConsumerState<LockScreen>
     _breathAnimation = Tween<double>(begin: 0.85, end: 1.0).animate(
       CurvedAnimation(parent: _breathController, curve: Curves.easeInOut),
     );
+  }
+
+  Future<void> _checkBiometric() async {
+    final auth = ref.read(authServiceProvider);
+    final pins = ref.read(pinManagerProvider);
+    bool manual;
+    try {
+      if (!await auth.isBiometricEnabled() ||
+          !await auth.isBiometricAvailable()) {
+        return;
+      }
+      manual = await pins.hasDuressPin();
+    } catch (_) {
+      // A device without a working biometric service can still use the PIN.
+      return;
+    }
+    if (!mounted || _verifying || _pin.isNotEmpty) return;
+    setState(() {
+      _biometricEnabled = true;
+      _biometricActive = !manual;
+      _showPin = manual;
+    });
   }
 
   @override
@@ -116,14 +141,34 @@ class _LockScreenState extends ConsumerState<LockScreen>
   Future<void> _verifyPin() async {
     if (_verifying) return;
     setState(() => _verifying = true);
-    final success =
-        await ref.read(authStateProvider.notifier).authenticateWithPin(_pin);
-    if (!mounted) return;
-    if (success) {
-      context.go(RouteNames.calendar);
+    final candidate = _pin;
+    try {
+      final success = await ref
+          .read(authStateProvider.notifier)
+          .authenticateWithPin(candidate);
+      if (!mounted) return;
+      if (success) {
+        context.go(RouteNames.calendar);
+        return;
+      }
+      if (candidate.length == _kMaxPinLength &&
+          await ref.read(pinManagerProvider).verifyDuressPin(candidate)) {
+        if (!mounted) return;
+        await ref.read(localResetProvider).afterVerification();
+        if (mounted) context.go(RouteNames.onboarding);
+        return;
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _pin = '';
+        _errorMessage = 'Couldn’t open Cara. Try again.';
+        _verifying = false;
+      });
       return;
     }
     await _shakeKey.currentState?.shake();
+    if (!mounted) return;
     setState(() {
       _pin = '';
       _errorMessage = 'Incorrect PIN';
@@ -137,60 +182,65 @@ class _LockScreenState extends ConsumerState<LockScreen>
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
-        child: Stack(
-          children: [
-            // Subtle radial depth glow behind the branding area.
-            Positioned(
-              top: -80,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Container(
-                  width: 340,
-                  height: 340,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [
-                        AppColors.primary.withAlpha(18),
-                        AppColors.background.withAlpha(0),
-                      ],
-                      stops: const [0.0, 1.0],
+          child: Stack(
+            fit: StackFit.expand,
+            alignment: Alignment.center,
+            children: [
+              // Subtle radial depth glow behind the branding area.
+              Positioned(
+                top: -80,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    width: 340,
+                    height: 340,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          AppColors.primary.withAlpha(18),
+                          AppColors.background.withAlpha(0),
+                        ],
+                        stops: const [0.0, 1.0],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
 
-            if (_biometricActive)
-              BiometricPrompt(
-                key: ValueKey(_biometricFailures),
-                onSuccess: _onBiometricSuccess,
-                onFailure: _onBiometricFailure,
-              ),
+              if (_biometricActive)
+                BiometricPrompt(
+                  key: ValueKey(_biometricFailures),
+                  onSuccess: _onBiometricSuccess,
+                  onFailure: _onBiometricFailure,
+                ),
 
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                const Spacer(flex: 2),
-                _buildBranding(),
-                const SizedBox(height: AppSizes.space48),
-                if (_showPin) ...[
-                  _buildPinDots(),
+              Center(
+                  child: SingleChildScrollView(
+                      child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const SizedBox(height: 16),
+                  _buildBranding(),
                   const SizedBox(height: AppSizes.space48),
-                  _buildNumericPad(),
-                  const SizedBox(height: AppSizes.space32),
-                  _buildBiometricRetryButton(),
-                ] else ...[
-                  _buildBiometricWaiting(),
+                  if (_showPin) ...[
+                    _buildPinDots(),
+                    const SizedBox(height: AppSizes.space48),
+                    FittedBox(fit: BoxFit.scaleDown, child: _buildNumericPad()),
+                    const SizedBox(height: AppSizes.space32),
+                    _buildBiometricRetryButton(),
+                  ] else ...[
+                    _buildBiometricWaiting(),
+                  ],
+                  const SizedBox(height: 16),
                 ],
-                const Spacer(flex: 3),
-              ],
-            ),
-          ],
+              ))),
+            ],
+          ),
         ),
       ),
-    ),
     );
   }
 
@@ -231,15 +281,15 @@ class _LockScreenState extends ConsumerState<LockScreen>
             Icons.lock_rounded,
             color: AppColors.surface,
             size: AppSizes.iconLarge,
-            semanticLabel: 'Sola app icon',
+            semanticLabel: 'Cara app icon',
           ),
         ),
 
         const SizedBox(height: AppSizes.space20),
 
-        // "Sola" wordmark with soft shadow for depth.
+        // Cara wordmark with soft shadow for depth.
         Text(
-          'Sola',
+          'Cara',
           textAlign: TextAlign.center,
           style: AppTypography.heading1.copyWith(
             color: AppColors.primary,
@@ -258,12 +308,21 @@ class _LockScreenState extends ConsumerState<LockScreen>
 
         const SizedBox(height: AppSizes.space8),
 
-        Text(
-          'Your cycle. Your data.',
-          textAlign: TextAlign.center,
-          style: AppTypography.body2.copyWith(
-            color: AppColors.textSecondary,
-            letterSpacing: 0.4,
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.white.withAlpha(228),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+            child: Text(
+              'Your cycle. Your data.',
+              textAlign: TextAlign.center,
+              style: AppTypography.body2.copyWith(
+                color: AppColors.textPrimary,
+                letterSpacing: 0.4,
+              ),
+            ),
           ),
         ),
       ],
@@ -278,7 +337,9 @@ class _LockScreenState extends ConsumerState<LockScreen>
       children: [
         // Pulsing fingerprint icon.
         ScaleTransition(
-          scale: _biometricActive ? _breathAnimation : const AlwaysStoppedAnimation(1.0),
+          scale: _biometricActive
+              ? _breathAnimation
+              : const AlwaysStoppedAnimation(1.0),
           child: Semantics(
             label: _biometricActive
                 ? 'Waiting for biometric authentication'
@@ -312,7 +373,7 @@ class _LockScreenState extends ConsumerState<LockScreen>
 
         if (canRetry) ...[
           TextButton(
-            onPressed: _retryBiometric,
+            onPressed: _verifying ? null : _retryBiometric,
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSizes.space24,
@@ -362,9 +423,11 @@ class _LockScreenState extends ConsumerState<LockScreen>
   }
 
   Widget _buildBiometricRetryButton() {
-    if (_biometricExhausted) return const SizedBox.shrink();
+    if (!_biometricEnabled || _biometricExhausted) {
+      return const SizedBox.shrink();
+    }
     return TextButton.icon(
-      onPressed: _retryBiometric,
+      onPressed: _verifying ? null : _retryBiometric,
       icon: const Icon(Icons.fingerprint_rounded, color: AppColors.primary),
       label: Text(
         'Use biometric',
@@ -404,8 +467,16 @@ class _LockScreenState extends ConsumerState<LockScreen>
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        // Empty placeholder matching _PinKey width + padding.
-        SizedBox(width: AppSizes.pinKeySize + AppSizes.space16 * 2),
+        SizedBox(
+          width: AppSizes.pinKeySize + AppSizes.space16 * 2,
+          child: Center(
+              child: FilledButton(
+            style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12)),
+            onPressed: _pin.length >= 4 && !_verifying ? _verifyPin : null,
+            child: const Text('Unlock'),
+          )),
+        ),
         _PinKey(digit: '0', onTap: () => _onDigitTapped('0')),
         SizedBox(
           width: AppSizes.pinKeySize + AppSizes.space16 * 2,
@@ -442,8 +513,7 @@ class _PinKey extends StatefulWidget {
   State<_PinKey> createState() => _PinKeyState();
 }
 
-class _PinKeyState extends State<_PinKey>
-    with SingleTickerProviderStateMixin {
+class _PinKeyState extends State<_PinKey> with SingleTickerProviderStateMixin {
   late final AnimationController _pressController;
   late final Animation<double> _scaleAnimation;
 
@@ -467,8 +537,8 @@ class _PinKeyState extends State<_PinKey>
   }
 
   Future<void> _handleTap() async {
-    await _pressController.forward();
     widget.onTap();
+    await _pressController.forward();
     if (mounted) {
       await _pressController.reverse();
     }

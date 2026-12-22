@@ -229,7 +229,7 @@ class _FoamPainter extends CustomPainter {
 
       // Blend the caller-supplied alpha with the particle's fade opacity so
       // time-of-day colours that are already semi-transparent remain correct.
-      final baseAlpha = foamColor.alpha / 255.0;
+      final baseAlpha = foamColor.a;
       paint.color =
           foamColor.withAlpha((opacity * baseAlpha * 255).round().clamp(0, 255));
 
@@ -252,7 +252,7 @@ class _FoamPainter extends CustomPainter {
       final sx = (s.x + s.driftX * age) * size.width;
       final sy = horizonPixelY + s.y * waterHeight;
 
-      final baseAlpha = sparkleColor.alpha / 255.0;
+      final baseAlpha = sparkleColor.a;
       final coreAlpha =
           (opacity * baseAlpha * 255).round().clamp(0, 255);
 

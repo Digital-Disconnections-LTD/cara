@@ -14,49 +14,24 @@ const String kSettingAutoLockTimeout = 'auto_lock_timeout';
 // Stream of all relevant settings
 // ---------------------------------------------------------------------------
 
-/// Watches the settings table for changes to the three core keys and emits the
-/// combined map on every change.
-///
-/// Uses [SettingsDao.watchSetting] per key with [.distinct()] to avoid
-/// spurious rebuilds from unrelated settings writes (Karla Note 7). The three
-/// streams are merged by listening to changes from any key and re-reading all
-/// three values on each emission.
+/// Both cycle sliders affect the calendar. Watch the settings together
+/// so a period-length-only edit also refreshes the estimated dates.
 final settingsProvider = StreamProvider<Map<String, String>>((ref) {
-  // Declare the watch inside an async generator so the DAO dependency is
-  // tracked correctly by Riverpod.
-  final dao = ref.watch(settingsDaoProvider);
-
-  // Merge the three per-key watch streams into a single stream of the full map.
-  return _mergeSettingsStreams(dao);
+  final db = ref.watch(databaseProvider).requireValue;
+  return (db.select(db.settingsTable)
+        ..where((t) => t.key.isIn([
+              kSettingDefaultCycleLength,
+              kSettingDefaultPeriodLength,
+              kSettingAutoLockTimeout,
+            ])))
+      .watch()
+      .map((rows) => {
+            kSettingDefaultCycleLength: '28',
+            kSettingDefaultPeriodLength: '5',
+            kSettingAutoLockTimeout: '30',
+            for (final row in rows) row.key: row.value,
+          });
 });
-
-Stream<Map<String, String>> _mergeSettingsStreams(dynamic dao) async* {
-  // Emit initial values immediately.
-  final initCycle = await dao.getSetting(kSettingDefaultCycleLength);
-  final initPeriod = await dao.getSetting(kSettingDefaultPeriodLength);
-  final initLock = await dao.getSetting(kSettingAutoLockTimeout);
-
-  yield {
-    kSettingDefaultCycleLength: initCycle ?? '28',
-    kSettingDefaultPeriodLength: initPeriod ?? '5',
-    kSettingAutoLockTimeout: initLock ?? '30',
-  };
-
-  // Re-emit when any of the three keys changes by listening to each stream.
-  // We use the cycle-length watcher as the merge trigger; a future
-  // improvement could use StreamGroup if all three need equal priority.
-  await for (final _ in dao.watchSetting(kSettingDefaultCycleLength)
-      .asyncExpand((v) => Stream.value(v))) {
-    final cycle = await dao.getSetting(kSettingDefaultCycleLength);
-    final period = await dao.getSetting(kSettingDefaultPeriodLength);
-    final lock = await dao.getSetting(kSettingAutoLockTimeout);
-    yield {
-      kSettingDefaultCycleLength: cycle ?? '28',
-      kSettingDefaultPeriodLength: period ?? '5',
-      kSettingAutoLockTimeout: lock ?? '30',
-    };
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Derived providers

@@ -25,8 +25,7 @@ class AuthService {
     LocalAuthentication? localAuth,
     FlutterSecureStorage? storage,
   })  : _pinManager = pinManager ?? PinManager(),
-        _encryptionKeyManager =
-            encryptionKeyManager ?? EncryptionKeyManager(),
+        _encryptionKeyManager = encryptionKeyManager ?? EncryptionKeyManager(),
         _localAuth = localAuth ?? LocalAuthentication(),
         _storage = storage ??
             const FlutterSecureStorage(
@@ -39,6 +38,7 @@ class AuthService {
   final LocalAuthentication _localAuth;
   final FlutterSecureStorage _storage;
 
+  static const _resetPending = 'sola_local_reset_pending';
   static const String _biometricEnabledKey = 'sola_biometric_enabled';
 
   static const AndroidOptions _androidOptions = AndroidOptions(
@@ -76,7 +76,7 @@ class AuthService {
     bool success = false;
     try {
       success = await _localAuth.authenticate(
-        localizedReason: 'Authenticate to access Sola',
+        localizedReason: 'Authenticate to access Cara',
         biometricOnly: true,
         persistAcrossBackgrounding: true,
         sensitiveTransaction: true,
@@ -222,7 +222,7 @@ class AuthService {
     bool confirmed = false;
     try {
       confirmed = await _localAuth.authenticate(
-        localizedReason: 'Confirm biometric to enable for Sola',
+        localizedReason: 'Confirm biometric to enable for Cara',
         biometricOnly: true,
         persistAcrossBackgrounding: true,
         sensitiveTransaction: true,
@@ -292,21 +292,21 @@ class AuthService {
 
   // Data deletion
 
-  /// Permanently deletes all auth credentials and the encryption key.
-  ///
-  /// After this call: [isOnboardingComplete] returns false, the SQLCipher
-  /// database is inaccessible, and [getEncryptionKey] throws.
-  /// Used by the 'Delete All Data' settings flow.
+  // This marker contains no reason, PIN or personal data. A restart between
+  // key deletion and file cleanup must finish cleanup before opening any UI.
+  Future<bool> isResetPending() async =>
+      await _storage.read(key: _resetPending) == '1';
+
+  Future<void> beginReset() => _storage.write(key: _resetPending, value: '1');
+  Future<void> finishReset() => _storage.delete(key: _resetPending);
+
   Future<void> deleteAllData() async {
-    await _pinManager.deletePin();
-    await _encryptionKeyManager.deleteKey();
-    try {
-      await _storage.delete(key: _biometricEnabledKey);
-    } catch (_) {
-      // Biometric pref may not exist; ignore.
-    }
-    _isAuthenticated = false;
-    _biometricFailureCount = 0;
+    lockApp();
+    await Future.wait([
+      _encryptionKeyManager.deleteKey(),
+      _pinManager.deletePin(),
+      disableBiometric(),
+    ]);
   }
 }
 

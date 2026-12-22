@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -86,8 +86,8 @@ class _CycleSetupScreenState extends ConsumerState<CycleSetupScreen> {
       _errorMessage = null;
     });
     try {
-      final db = ref.read(databaseProvider).value;
-      if (db == null) throw StateError('Database not available');
+      await ref.read(databaseProvider.future);
+      if (!mounted) return;
 
       final cycleDao = ref.read(cycleDaoProvider);
       final settingsDao = ref.read(settingsDaoProvider);
@@ -122,12 +122,13 @@ class _CycleSetupScreenState extends ConsumerState<CycleSetupScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Could not save your cycle data. You can set this up later in Settings.';
+        _errorMessage =
+            'Could not save your cycle data. You can set this up later in Settings.';
       });
     }
   }
 
-  void _onSkip() => _completeOnboarding();  // ignore: discarded_futures
+  void _onSkip() => _completeOnboarding(); // ignore: discarded_futures
 
   Future<void> _completeOnboarding() async {
     // Fire confetti burst before navigating.
@@ -137,142 +138,157 @@ class _CycleSetupScreenState extends ConsumerState<CycleSetupScreen> {
     if (!mounted) return;
     context.go(RouteNames.calendar);
   }
+
   @override
   Widget build(BuildContext context) {
     final dateLabel = DateFormat('MMMM d, yyyy').format(_lastPeriodDate);
 
-    return OceanBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new_rounded),
-            color: AppColors.textPrimary,
-            tooltip: 'Back',
-            onPressed: _isLoading ? null : () => context.go(RouteNames.biometricSetup),
-          ),
-        ),
-      body: Stack(
-        children: [
-          SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: AppSizes.pagePadding),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: AppSizes.space24),
-              Text(
-                'Set up your cycle',
-                style: AppTypography.heading2,
-                textAlign: TextAlign.center,
+    return PopScope(
+        canPop: false,
+        child: OceanBackground(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: AppBar(
+              backgroundColor: Colors.transparent,
+              elevation: 0,
+              leading: IconButton(
+                icon: const Icon(Icons.arrow_back_ios_new_rounded),
+                color: AppColors.textPrimary,
+                tooltip: 'Back',
+                onPressed: _isLoading
+                    ? null
+                    : () => context.go(RouteNames.biometricSetup),
               ),
-              const SizedBox(height: AppSizes.space8),
-              Text(
-                'This helps Sola give you more accurate predictions. All fields are optional.',
-                style: AppTypography.body2.copyWith(color: AppColors.textSecondary),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: AppSizes.space32),
-              _SectionLabel(label: 'When did your last period start?'),
-              const SizedBox(height: AppSizes.space12),
-              InkWell(
-                onTap: _isLoading ? null : _pickDate,
-                borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSizes.space16,
-                    vertical: AppSizes.space16,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-                    border: Border.all(color: AppColors.inputBorder),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.calendar_today_outlined,
-                        size: AppSizes.iconMedium,
-                        color: AppColors.primary,
-                      ),
-                      const SizedBox(width: AppSizes.space12),
-                      Text(
-                        dateLabel,
-                        style: AppTypography.body1.copyWith(color: AppColors.textPrimary),
-                      ),
-                      const Spacer(),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: AppSizes.iconMedium,
-                        color: AppColors.textSecondary,
-                      ),
-                    ],
+            ),
+            body: Stack(
+              children: [
+                SafeArea(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: AppSizes.pagePadding),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: AppSizes.space24),
+                        Text(
+                          'Set up your cycle',
+                          style: AppTypography.heading2,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: AppSizes.space8),
+                        Text(
+                          'Use your usual cycle lengths to estimate upcoming dates. You can skip this step.',
+                          style: AppTypography.body2
+                              .copyWith(color: AppColors.textPrimary),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: AppSizes.space32),
+                        _SectionLabel(
+                            label: 'When did your last period start?'),
+                        const SizedBox(height: AppSizes.space12),
+                        InkWell(
+                          onTap: _isLoading ? null : _pickDate,
+                          borderRadius:
+                              BorderRadius.circular(AppSizes.radiusCard),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSizes.space16,
+                              vertical: AppSizes.space16,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius:
+                                  BorderRadius.circular(AppSizes.radiusCard),
+                              border: Border.all(color: AppColors.inputBorder),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.calendar_today_outlined,
+                                  size: AppSizes.iconMedium,
+                                  color: AppColors.primary,
+                                ),
+                                const SizedBox(width: AppSizes.space12),
+                                Expanded(
+                                    child: Text(
+                                  dateLabel,
+                                  style: AppTypography.body1
+                                      .copyWith(color: AppColors.textPrimary),
+                                )),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: AppSizes.iconMedium,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSizes.space32),
+                        CycleLengthSlider(
+                          label: 'Period length',
+                          value: _periodLength,
+                          min: _minPeriodLength,
+                          max: _maxPeriodLength,
+                          onChanged: (v) => setState(() => _periodLength = v),
+                        ),
+                        const SizedBox(height: AppSizes.space32),
+                        CycleLengthSlider(
+                          label: 'Cycle length',
+                          value: _cycleLength,
+                          min: _minCycleLength,
+                          max: _maxCycleLength,
+                          onChanged: (v) => setState(() => _cycleLength = v),
+                        ),
+                        if (_errorMessage != null) ...[
+                          const SizedBox(height: AppSizes.space16),
+                          Container(
+                            padding: const EdgeInsets.all(AppSizes.space12),
+                            decoration: BoxDecoration(
+                              color: AppColors.error.withAlpha(15),
+                              borderRadius:
+                                  BorderRadius.circular(AppSizes.radiusCard),
+                              border: Border.all(
+                                  color: AppColors.error.withAlpha(60)),
+                            ),
+                            child: Text(
+                              _errorMessage!,
+                              style: AppTypography.caption
+                                  .copyWith(color: AppColors.error),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: AppSizes.space40),
+                        SolaButton(
+                          label: 'Save and Continue',
+                          onPressed: _isLoading ? null : _onSave,
+                          isFullWidth: true,
+                          isLoading: _isLoading,
+                        ),
+                        const SizedBox(height: AppSizes.space12),
+                        Center(
+                          child: TextButton(
+                            onPressed: _isLoading ? null : _onSkip,
+                            child: Text(
+                              'Skip for now',
+                              style: AppTypography.body2
+                                  .copyWith(color: AppColors.textPrimary),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSizes.space32),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: AppSizes.space32),
-              CycleLengthSlider(
-                label: 'Period length',
-                value: _periodLength,
-                min: _minPeriodLength,
-                max: _maxPeriodLength,
-                onChanged: (v) => setState(() => _periodLength = v),
-              ),
-              const SizedBox(height: AppSizes.space32),
-              CycleLengthSlider(
-                label: 'Cycle length',
-                value: _cycleLength,
-                min: _minCycleLength,
-                max: _maxCycleLength,
-                onChanged: (v) => setState(() => _cycleLength = v),
-              ),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: AppSizes.space16),
-                Container(
-                  padding: const EdgeInsets.all(AppSizes.space12),
-                  decoration: BoxDecoration(
-                    color: AppColors.error.withAlpha(15),
-                    borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-                    border: Border.all(color: AppColors.error.withAlpha(60)),
-                  ),
-                  child: Text(
-                    _errorMessage!,
-                    style: AppTypography.caption.copyWith(color: AppColors.error),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
+                // Confetti overlay: renders on top of all content, ignores pointer events.
+                ConfettiWidget(key: _confettiKey),
               ],
-              const SizedBox(height: AppSizes.space40),
-              SolaButton(
-                label: 'Save and Continue',
-                onPressed: _isLoading ? null : _onSave,
-                isFullWidth: true,
-                isLoading: _isLoading,
-              ),
-              const SizedBox(height: AppSizes.space12),
-              Center(
-                child: TextButton(
-                  onPressed: _isLoading ? null : _onSkip,
-                  child: Text(
-                    'Skip for now',
-                    style: AppTypography.body2.copyWith(color: AppColors.textSecondary),
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppSizes.space32),
-            ],
+            ),
           ),
-        ),
-          ),
-          // Confetti overlay: renders on top of all content, ignores pointer events.
-          ConfettiWidget(key: _confettiKey),
-        ],
-      ),
-    ),
-    );
+        ));
   }
 }
 
@@ -292,4 +308,3 @@ class _SectionLabel extends StatelessWidget {
     );
   }
 }
-

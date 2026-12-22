@@ -3,12 +3,8 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 part 'cycle_prediction_model.freezed.dart';
 part 'cycle_prediction_model.g.dart';
 
-/// App-level model for a predicted upcoming cycle.
-///
-/// Produced by [CyclePredictionService.predictNextCycle]. Null is returned
-/// by that service when fewer than 3 completed cycles are available.
-/// The fertile window is the 5-day window centred on ovulation day
-/// (ovulation_day - 2 to ovulation_day + 2).
+/// Current cycle's estimated fertile window and the following period.
+/// Calendar estimates can use settings before three cycles are complete.
 @freezed
 abstract class CyclePredictionModel with _$CyclePredictionModel {
   const factory CyclePredictionModel({

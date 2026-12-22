@@ -6,6 +6,7 @@ import '../data/models/cycle_stats_model.dart';
 import '../services/cycle/cycle_detection_service.dart';
 import '../services/cycle/cycle_prediction_service.dart';
 import 'database_provider.dart';
+import 'settings_providers.dart';
 
 // ---------------------------------------------------------------------------
 // Services
@@ -64,14 +65,31 @@ final completedCyclesProvider = FutureProvider<List<CycleModel>>((ref) async {
   return cycleDao.getCompletedCycles();
 });
 
-/// Computes a [CyclePredictionModel] from the most recent completed cycles.
-///
-/// Returns null when fewer than 3 completed cycles are available (the minimum
-/// required by the weighted moving average algorithm).
+/// Until three full cycles are available, mark forecasts based on the
+/// user's settings separately from those derived from their history.
+final isEstimateFromSettingsProvider = Provider<bool>((ref) {
+  final cycles = ref.watch(completedCyclesProvider).value;
+  return cycles == null ||
+      cycles.where((c) => c.cycleLength != null && c.endDate != null).length <
+          3;
+});
+
 final predictionProvider = FutureProvider<CyclePredictionModel?>((ref) async {
-  final cycles = await ref.watch(completedCyclesProvider.future);
-  final service = ref.read(cyclePredictionServiceProvider);
-  return service.predictNextCycle(cycles);
+  final service = ref.watch(cyclePredictionServiceProvider);
+  final (current, history, settings) = await (
+    ref.watch(currentCycleProvider.future),
+    ref.watch(completedCyclesProvider.future),
+    ref.watch(settingsProvider.future),
+  ).wait;
+  if (current == null || current.isPredicted) return null;
+  return service.predictNextCycle(
+    history,
+    currentStart: current.startDate,
+    defaultCycleLength:
+        int.tryParse(settings[kSettingDefaultCycleLength] ?? ''),
+    defaultPeriodLength:
+        int.tryParse(settings[kSettingDefaultPeriodLength] ?? ''),
+  );
 });
 
 /// Computes aggregate [CycleStatsModel] from the most recent completed cycles.

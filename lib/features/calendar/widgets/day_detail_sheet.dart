@@ -1,385 +1,138 @@
 import 'package:flutter/material.dart';
-import '../../../core/constants/app_colors.dart';
-import '../../../core/constants/app_sizes.dart';
-import '../../../core/constants/app_typography.dart';
-import '../../../core/constants/symptom_definitions.dart';
-import '../../../core/enums/cycle_phase.dart';
-import '../../../core/extensions/date_extensions.dart';
-import '../../../data/models/day_data_model.dart';
-import '../../../services/cycle/phase_calculator.dart';
-import '../../../data/models/symptom_entry_model.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
-/// Modal bottom sheet showing the selected day's cycle data.
-///
-/// Shows:
-/// - Date header with phase badge
-/// - Period status (logged or none)
-/// - Symptom chips for logged symptoms
-/// - Daily note preview (if any)
-/// - Quick-log button to navigate to LogScreen
-///
-/// Opened by [CalendarScreen] when the user taps a day.
-/// Does not write data - read-only summary, full edits happen in LogScreen.
-class DayDetailSheet extends StatelessWidget {
-  const DayDetailSheet({
-    super.key,
-    required this.date,
-    required this.dayData,
-  });
+import '../../../core/extensions/date_extensions.dart';
+import '../../../navigation/route_names.dart';
+import '../../../providers/calendar_providers.dart';
+import '../../../providers/database_provider.dart';
+import '../../../providers/period_action_providers.dart';
+import 'day_cell.dart';
+import 'period_day_action.dart';
+
+// Notes are deliberately fetched only when a day is opened.
+final _dayNote =
+    FutureProvider.autoDispose.family<String?, DateTime>((ref, date) async {
+  final note = await ref.watch(dailyNoteDaoProvider).getNoteForDate(date);
+  return note?.content;
+});
+
+class DayDetailSheet extends ConsumerWidget {
+  const DayDetailSheet({super.key, required this.date});
 
   final DateTime date;
-  final DayDataModel? dayData;
 
-  static Future<void> show(
-    BuildContext context,
-    DateTime date,
-    DayDataModel? dayData,
-  ) {
-    return showModalBottomSheet<void>(
+  static Future<void> show(BuildContext context, DateTime date) async {
+    final edit = await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => DayDetailSheet(date: date, dayData: dayData),
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => DayDetailSheet(date: date),
     );
+    if (edit == true && context.mounted) context.go(RouteNames.log);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final phase = dayData?.phase;
-    final hasPeriod = dayData?.periodLog != null;
-    final symptoms = dayData?.symptomEntries ?? const [];
-    final note = dayData?.dailyNote?.content;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final data = ref.watch(dayDataProvider(date));
+    final future = date.isAfterToday;
+    final active = ref.watch(activePeriodStartProvider).value;
+    final mark = DayMark.forDay(data);
+    final symptoms = data?.symptomEntries ?? const [];
+    final note = future ? null : ref.watch(_dayNote(date));
+    final content = data?.dailyNote?.content ?? note?.value;
+    final hasEntry = mark == DayMark.recorded ||
+        symptoms.isNotEmpty ||
+        (content?.isNotEmpty ?? false);
+    final flow = data?.periodLog?.flowIntensity.displayName;
+    final description = switch (mark) {
+      DayMark.recorded => flow == null ? 'Period start' : '$flow flow',
+      DayMark.predicted =>
+        'Your period may fall on this day. The exact dates can change.',
+      DayMark.fertile =>
+        'This day falls in your estimated fertile window. Don’t use these dates for contraception.',
+      null when data == null => 'Day details unavailable',
+      null when future => 'You can log this day when it arrives.',
+      null when active != null && !date.isBefore(active) =>
+        'Period in progress since ${active.shortFormatted}.',
+      null => 'No period logged',
+    };
 
-    return DraggableScrollableSheet(
-      initialChildSize: 0.5,
-      minChildSize: 0.3,
-      maxChildSize: 0.85,
-      snap: true,
-      snapSizes: const [0.5, 0.85],
-      builder: (context, scrollController) {
-        return Container(
-          decoration: const BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.vertical(
-              top: Radius.circular(AppSizes.radiusLarge),
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                    child: Text(DateFormat.yMMMMEEEEd().format(date),
+                        style: theme.textTheme.titleLarge)),
+                const CloseButton(),
+              ],
             ),
-          ),
-          child: Column(
-            children: [
-              // Drag handle
+            if (!future && data?.cycleDay != null)
+              Text('Cycle day ${data!.cycleDay}',
+                  style: TextStyle(color: colors.onSurfaceVariant)),
+            const SizedBox(height: 16),
+            if (mark != null)
               Padding(
-                padding: const EdgeInsets.only(top: AppSizes.space12),
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.divider,
-                    borderRadius: BorderRadius.circular(AppSizes.radiusPill),
-                  ),
-                ),
-              ),
-              // Scrollable content
-              Expanded(
-                child: ListView(
-                  controller: scrollController,
-                  padding: const EdgeInsets.all(AppSizes.space24),
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
                   children: [
-                    _DateHeader(date: date, phase: phase),
-                    const SizedBox(height: AppSizes.space16),
-                    _PeriodStatusRow(hasPeriod: hasPeriod, dayData: dayData),
-                    if (symptoms.isNotEmpty) ...[
-                      const SizedBox(height: AppSizes.space16),
-                      _SymptomSummary(symptomEntries: symptoms),
-                    ],
-                    if (note != null && note.isNotEmpty) ...[
-                      const SizedBox(height: AppSizes.space16),
-                      _NotePreview(content: note),
-                    ],
-                    const SizedBox(height: AppSizes.space24),
-                    _LogButton(date: date),
-                    const SizedBox(height: AppSizes.space16),
+                    DayMarker(mark: mark, size: 15),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Text(mark.label,
+                            style: theme.textTheme.titleMedium)),
                   ],
                 ),
               ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// _DateHeader
-// ---------------------------------------------------------------------------
-
-class _DateHeader extends StatelessWidget {
-  const _DateHeader({required this.date, required this.phase});
-
-  final DateTime date;
-  final CyclePhase? phase;
-
-  @override
-  Widget build(BuildContext context) {
-    final phaseColor = phase != null
-        ? PhaseCalculator.getPhaseColor(phase!)
-        : AppColors.primary;
-
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                date.formatted,
-                style: AppTypography.heading3,
-              ),
-              if (phase != null)
+            Text(description, style: TextStyle(color: colors.onSurfaceVariant)),
+            if (symptoms.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text('Symptoms', style: theme.textTheme.titleMedium),
+              for (final entry in symptoms)
                 Text(
-                  phase!.description,
-                  style: AppTypography.body2.copyWith(
-                    color: phaseColor,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
+                    '${entry.symptom?.name ?? "Symptom"} · ${entry.severity.displayName}'),
             ],
-          ),
-        ),
-        // Phase colour dot
-        if (phase != null)
-          Container(
-            width: AppSizes.space16,
-            height: AppSizes.space16,
-            decoration: BoxDecoration(
-              color: phaseColor,
-              shape: BoxShape.circle,
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// _PeriodStatusRow
-// ---------------------------------------------------------------------------
-
-class _PeriodStatusRow extends StatelessWidget {
-  const _PeriodStatusRow({required this.hasPeriod, required this.dayData});
-
-  final bool hasPeriod;
-  final DayDataModel? dayData;
-
-  @override
-  Widget build(BuildContext context) {
-    final log = dayData?.periodLog;
-
-    return Container(
-      padding: const EdgeInsets.all(AppSizes.space12),
-      decoration: BoxDecoration(
-        color: hasPeriod
-            ? AppColors.menstrual.withAlpha(20)
-            : AppColors.background,
-        borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-        border: Border.all(
-          color: hasPeriod
-              ? AppColors.menstrual.withAlpha(77)
-              : AppColors.divider,
-          width: 1,
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            hasPeriod
-                ? Icons.water_drop
-                : Icons.water_drop_outlined,
-            color: hasPeriod ? AppColors.menstrual : AppColors.textSecondary,
-            size: AppSizes.iconMedium,
-          ),
-          const SizedBox(width: AppSizes.space12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  hasPeriod ? 'Period' : 'No period logged',
-                  style: AppTypography.body1.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: hasPeriod
-                        ? AppColors.menstrual
-                        : AppColors.textSecondary,
-                  ),
-                ),
-                if (log != null)
-                  Text(
-                    log.flowIntensity.displayName,
-                    style: AppTypography.body2.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
+            if (content != null && content.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text('Note', style: theme.textTheme.titleMedium),
+              Text(content),
+            ] else if (note?.hasError ?? false)
+              const Text('Couldn’t load your note.'),
+            if (!future) ...[
+              const SizedBox(height: 20),
+              if (data != null) ...[
+                PeriodDayAction(date: date),
+                const SizedBox(height: 8),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// _SymptomSummary
-// ---------------------------------------------------------------------------
-
-class _SymptomSummary extends StatelessWidget {
-  const _SymptomSummary({required this.symptomEntries});
-
-  final List<SymptomEntryModel> symptomEntries;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Symptoms',
-          style: AppTypography.body1.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colors.accent,
+                    side: BorderSide(color: colors.accent),
+                  ),
+                  onPressed: () {
+                    ref.read(selectedDateProvider.notifier).state = date;
+                    Navigator.of(context).pop(true);
+                  },
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: Text(hasEntry ? 'Edit entry' : 'Log this day'),
+                ),
+              ),
+            ],
+          ],
         ),
-        const SizedBox(height: AppSizes.space8),
-        Wrap(
-          spacing: AppSizes.space8,
-          runSpacing: AppSizes.space8,
-          children: symptomEntries.map((entry) {
-            // Find matching symptom definition for icon
-            final def = kSymptomDefinitions.where(
-              (s) => s.id == entry.symptomId.toString() ||
-                  (entry.symptom != null &&
-                      s.id == entry.symptom!.name.toLowerCase()),
-            ).firstOrNull;
-
-            return _SymptomChip(
-              label: entry.symptom?.name ?? entry.symptomId.toString(),
-              icon: def?.icon ?? Icons.circle_outlined,
-              severity: entry.severity.displayName,
-            );
-          }).toList(),
-        ),
-      ],
-    );
-  }
-}
-
-class _SymptomChip extends StatelessWidget {
-  const _SymptomChip({
-    required this.label,
-    required this.icon,
-    required this.severity,
-  });
-
-  final String label;
-  final IconData icon;
-  final String severity;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSizes.space8,
-        vertical: AppSizes.space4,
-      ),
-      decoration: BoxDecoration(
-        color: AppColors.primary.withAlpha(13),
-        borderRadius: BorderRadius.circular(AppSizes.radiusPill),
-        border: Border.all(
-          color: AppColors.primary.withAlpha(51),
-          width: 1,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: AppSizes.iconSmall, color: AppColors.primary),
-          const SizedBox(width: AppSizes.space4),
-          Text(
-            label,
-            style: AppTypography.chip.copyWith(color: AppColors.primary),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// _NotePreview
-// ---------------------------------------------------------------------------
-
-class _NotePreview extends StatelessWidget {
-  const _NotePreview({required this.content});
-
-  final String content;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Note',
-          style: AppTypography.body1.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: AppSizes.space8),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(AppSizes.space12),
-          decoration: BoxDecoration(
-            color: AppColors.background,
-            borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-            border: Border.all(color: AppColors.divider),
-          ),
-          child: Text(
-            content,
-            style: AppTypography.body2.copyWith(
-              color: AppColors.textSecondary,
-              height: 1.5,
-            ),
-            maxLines: 4,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// _LogButton
-// ---------------------------------------------------------------------------
-
-class _LogButton extends StatelessWidget {
-  const _LogButton({required this.date});
-
-  final DateTime date;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      height: AppSizes.buttonHeight,
-      child: ElevatedButton.icon(
-        onPressed: () {
-          Navigator.of(context).pop();
-          // Navigation to LogScreen with date pre-filled
-          // handled by the router when log tab is selected.
-          // Consumers can listen to selectedDateProvider.
-        },
-        icon: const Icon(Icons.edit_outlined, size: AppSizes.iconSmall),
-        label: Text('Log this day'),
       ),
     );
   }

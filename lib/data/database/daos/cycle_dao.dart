@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart';
 
 import '../app_database.dart';
+import 'settings_dao.dart';
+import '../../../core/utils/date_utils.dart';
 import '../tables/cycles_table.dart';
 import '../tables/period_logs_table.dart';
 import '../tables/symptom_entries_table.dart';
@@ -66,9 +68,8 @@ class CycleDao extends DatabaseAccessor<AppDatabase> with _$CycleDaoMixin {
   /// Returns `true` if exactly one row was modified; `false` if the id was
   /// not found.
   Future<bool> updateCycle(int id, CyclesTableCompanion cycle) async {
-    final affected = await (update(cyclesTable)
-          ..where((t) => t.id.equals(id)))
-        .write(cycle);
+    final affected =
+        await (update(cyclesTable)..where((t) => t.id.equals(id))).write(cycle);
     return affected == 1;
   }
 
@@ -84,6 +85,12 @@ class CycleDao extends DatabaseAccessor<AppDatabase> with _$CycleDaoMixin {
     // Last day of month: day-0 of next month = last day of current month.
     final lastDay = DateTime(month.year, month.month + 1, 0);
     final endStr = lastDay.toIso8601String().substring(0, 10);
+
+    final starts = await (select(cyclesTable)
+          ..where((t) =>
+              t.startDate.isBetweenValues(startStr, endStr) &
+              t.isPredicted.equals(0)))
+        .get();
 
     // Fetch period logs for the month range.
     final logRows = await (select(periodLogsTable)
@@ -110,7 +117,41 @@ class CycleDao extends DatabaseAccessor<AppDatabase> with _$CycleDaoMixin {
       return _symptomEntryRowToModel(entry, symptomRow: symptom);
     }).toList();
 
-    return MonthData(periodLogs: periodLogs, symptomEntries: symptomEntries);
+    // Editing the previous day can move a cycle start before the setup
+    // date. That date still has no flow log, so keep it visible and editable.
+    final setup = await SettingsDao(attachedDatabase)
+        .getSetting(SettingsDao.cycleSetupStart);
+    return MonthData(
+      periodStarts: {
+        for (final row in starts) DateTime.parse(row.startDate),
+        if (setup != null &&
+            setup.compareTo(startStr) >= 0 &&
+            setup.compareTo(endStr) <= 0)
+          DateTime.parse(setup),
+      }.toList(),
+      periodLogs: periodLogs,
+      symptomEntries: symptomEntries,
+    );
+  }
+
+  /// Resolve the period being reviewed before offering removal.
+  Future<CycleModel?> periodForDay(DateTime date, int? cycleId) async {
+    final key = date.toIso8601String().substring(0, 10);
+    final row = await (select(cyclesTable)
+          ..where((t) =>
+              t.isPredicted.equals(0) &
+              (cycleId == null
+                  ? t.startDate.isSmallerOrEqualValue(key)
+                  : t.id.equals(cycleId)))
+          ..orderBy([(t) => OrderingTerm.desc(t.startDate)])
+          ..limit(1))
+        .getSingleOrNull();
+    if (row == null) return null;
+    final offset =
+        SolaDateUtils.calendarDaysBetween(DateTime.parse(row.startDate), date);
+    return offset >= 0 && offset < (row.periodLength ?? 1)
+        ? _rowToModel(row)
+        : null;
   }
 
   /// Watches the currently active cycle and emits only when the value
@@ -152,9 +193,8 @@ class CycleDao extends DatabaseAccessor<AppDatabase> with _$CycleDaoMixin {
       flowIntensity: FlowIntensity.values.firstWhere(
         (e) => e.name == row.flowIntensity,
       ),
-      flowColor: row.flowColor != null
-          ? FlowColor.fromString(row.flowColor!)
-          : null,
+      flowColor:
+          row.flowColor != null ? FlowColor.fromString(row.flowColor!) : null,
       createdAt: DateTime.parse(row.createdAt),
       updatedAt: DateTime.parse(row.updatedAt),
     );

@@ -20,11 +20,11 @@ enum ExportStatus {
 
 /// Provides the singleton [ExportService].
 ///
-/// [ExportService] is stateless (const constructor). Both [exportCsv] and
+/// One session tracks unfinished report writes. Both [exportCsv] and
 /// [exportPdf] run heavy generation in [Isolate.run()] (Karla Note 5) so no
 /// UI blocking occurs.
 final exportServiceProvider = Provider<ExportService>((ref) {
-  return const ExportService();
+  return ExportService();
 });
 
 /// Tracks the current [ExportStatus] for the ExportScreen UI.

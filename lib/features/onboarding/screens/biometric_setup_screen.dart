@@ -1,233 +1,114 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/constants/app_colors.dart';
-import '../../../core/constants/app_sizes.dart';
-import '../../../core/constants/app_typography.dart';
 import '../../../navigation/route_names.dart';
 import '../../../providers/auth_providers.dart';
-import '../../../services/auth/auth_service.dart';
-import '../../shared/widgets/sola_button.dart';
-import '../../shared/widgets/ocean_background/ocean_background.dart';
+import '../widgets/security_step.dart';
 
-/// Biometric opt-in step within the onboarding wizard (skippable).
-///
-/// Checks device biometric availability on init; auto-skips if unavailable.
-/// Enable triggers [AuthService.enableBiometric] (system biometric prompt).
-/// Skip proceeds directly to [RouteNames.cycleSetup].
-class BiometricSetupScreen extends ConsumerWidget {
+final _options = FutureProvider.autoDispose((ref) async {
+  final auth = ref.watch(authServiceProvider);
+  final pins = ref.watch(pinManagerProvider);
+  final (available, enabled, manual) = await (
+    auth.isBiometricAvailable(),
+    auth.isBiometricEnabled(),
+    pins.hasDuressPin(),
+  ).wait;
+  return (available: available, enabled: enabled, manual: manual);
+});
+
+class BiometricSetupScreen extends ConsumerStatefulWidget {
   const BiometricSetupScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return _BiometricSetupContent();
-  }
+  ConsumerState<BiometricSetupScreen> createState() => _BiometricSetupState();
 }
 
-class _BiometricSetupContent extends StatefulWidget {
-  @override
-  State<_BiometricSetupContent> createState() => _BiometricSetupContentState();
-}
+class _BiometricSetupState extends ConsumerState<BiometricSetupScreen> {
+  bool _busy = false;
+  String? _error;
 
-class _BiometricSetupContentState extends State<_BiometricSetupContent> {
-  bool _isLoading = false;
-  bool _checkingAvailability = true;
-  bool _enrolled = false;
-  String? _errorMessage;
-  bool _hasChecked = false;
-
-  @override
-  void initState() {
-    super.initState();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_hasChecked) {
-      _hasChecked = true;
-      _checkBiometricAvailability();
-    }
-  }
-
-  Future<void> _checkBiometricAvailability() async {
-    final container = ProviderScope.containerOf(context);
-    final authService = container.read(authServiceProvider);
-    try {
-      final available = await authService.isBiometricAvailable();
-      if (!mounted) return;
-      if (!available) {
-        context.go(RouteNames.cycleSetup);
-        return;
-      }
-      setState(() {
-        _checkingAvailability = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      context.go(RouteNames.cycleSetup);
-    }
-  }
-
-  Future<void> _onEnable() async {
+  Future<void> _choose(bool biometric) async {
+    if (_busy) return;
     setState(() {
-      _isLoading = true;
-      _errorMessage = null;
+      _busy = true;
+      _error = null;
     });
-    final container = ProviderScope.containerOf(context);
-    final authService = container.read(authServiceProvider);
+    final auth = ref.read(authServiceProvider);
     try {
-      final success = await authService.enableBiometric();
-      if (!mounted) return;
-      if (success) {
-        setState(() => _enrolled = true);
-        await Future<void>.delayed(const Duration(milliseconds: 800));
-        if (!mounted) return;
-        context.go(RouteNames.cycleSetup);
+      if (biometric) {
+        if (!await auth.enableBiometric()) {
+          if (!mounted) return;
+          setState(() {
+            _busy = false;
+            _error =
+                'Biometrics couldn’t be confirmed. You can try again or keep using your PIN.';
+          });
+          return;
+        }
       } else {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'Biometric was not confirmed. Enable it later in Settings.';
-        });
+        await auth.disableBiometric();
       }
+      if (mounted) context.go(RouteNames.cycleSetup);
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _isLoading = false;
-        _errorMessage = 'Could not enable biometrics. Try again in Settings.';
+        _busy = false;
+        _error = 'Couldn’t save your choice. Try again.';
       });
     }
   }
 
-  void _onSkip() => context.go(RouteNames.cycleSetup);
   @override
   Widget build(BuildContext context) {
-    if (_checkingAvailability) {
-      return OceanBackground(
-        child: const Scaffold(
-          backgroundColor: Colors.transparent,
-          body: Center(child: CircularProgressIndicator(color: AppColors.primary)),
-        ),
-      );
-    }
-
-    return OceanBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new_rounded),
-            color: AppColors.textPrimary,
-            tooltip: 'Back',
-            onPressed: _isLoading ? null : () => context.go(RouteNames.pinSetup),
-          ),
-        ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSizes.pagePadding),
-          child: Column(
-            children: [
-              const SizedBox(height: AppSizes.space48),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: AppSizes.animStandard),
-                child: _enrolled
-                    ? Container(
-                        key: const ValueKey('enrolled'),
-                        width: 100,
-                        height: 100,
-                        decoration: BoxDecoration(
-                          color: AppColors.success.withAlpha(25),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.check_circle_rounded,
-                          size: 56,
-                          color: AppColors.success,
-                        ),
-                      )
-                    : Container(
-                        key: const ValueKey('biometric'),
-                        width: 100,
-                        height: 100,
-                        decoration: BoxDecoration(
-                          color: AppColors.primary.withAlpha(20),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          _biometricIcon(),
-                          size: 52,
-                          color: AppColors.primary,
-                          semanticLabel: 'Biometric authentication',
-                        ),
-                      ),
-              ),
-              const SizedBox(height: AppSizes.space32),
-              Text(
-                _enrolled ? 'Biometrics Enabled' : 'Enable Biometrics',
-                style: AppTypography.heading2,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: AppSizes.space16),
-              Text(
-                _enrolled
-                    ? 'You can now use biometrics to unlock Sola quickly.'
-                    : 'Unlock Sola with your fingerprint or face. '
-                        'Your biometric data never leaves this device.',
-                style: AppTypography.body1.copyWith(color: AppColors.textSecondary),
-                textAlign: TextAlign.center,
-              ),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: AppSizes.space16),
-                Container(
-                  padding: const EdgeInsets.all(AppSizes.space12),
-                  decoration: BoxDecoration(
-                    color: AppColors.error.withAlpha(15),
-                    borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-                    border: Border.all(color: AppColors.error.withAlpha(60)),
-                  ),
-                  child: Text(
-                    _errorMessage!,
-                    style: AppTypography.caption.copyWith(color: AppColors.error),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ],
-              const Spacer(),
-              if (!_enrolled) ...[
-                SolaButton(
-                  label: 'Enable Biometrics',
-                  icon: _biometricIcon(),
-                  onPressed: _isLoading ? null : _onEnable,
-                  isFullWidth: true,
-                  isLoading: _isLoading,
-                ),
-                const SizedBox(height: AppSizes.space12),
-                TextButton(
-                  onPressed: _isLoading ? null : _onSkip,
-                  child: Text(
-                    'Skip for now',
-                    style: AppTypography.body2.copyWith(color: AppColors.textSecondary),
-                  ),
-                ),
-              ],
-              const SizedBox(height: AppSizes.space32),
-            ],
-          ),
-        ),
+    final options = ref.watch(_options);
+    final data = options.value;
+    return PopScope(
+      canPop: false,
+      child: SecurityStep(
+        step: 3,
+        onBack: _busy ? null : () => context.go(RouteNames.duressSetup),
+        icon: Icons.fingerprint_rounded,
+        title: 'How will you unlock Cara?',
+        children: [
+          const Text('PIN only', style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          const Text(
+              'Choose PIN only for better protection if someone might use your face or finger without your consent. Cara will always ask for your code.'),
+          const SizedBox(height: 16),
+          const Text('Face or fingerprint',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          const Text(
+              'Biometrics make everyday access quicker. Your regular PIN still works, too.'),
+          if (data?.manual == true) ...[
+            const SizedBox(height: 12),
+            const Text(
+                'With a duress PIN set, Cara always shows the keypad first. Tap Use biometric when you want it.'),
+          ],
+          const SizedBox(height: 12),
+          if (!options.isLoading && data?.available != true)
+            const Text(
+                'Biometrics aren’t available right now. You can enable them later in Settings → Security.'),
+          if (_error != null)
+            Text(_error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          const SizedBox(height: 18),
+          FilledButton(
+              onPressed: _busy ? null : () => _choose(false),
+              child: const Text('Use PIN only')),
+          if (data != null && data.available)
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : data.enabled
+                      ? () => context.go(RouteNames.cycleSetup)
+                      : () => _choose(true),
+              child: Text(
+                  data.enabled ? 'Keep biometrics on' : 'Enable biometrics'),
+            ),
+        ],
       ),
-    ),
     );
   }
-
-  IconData _biometricIcon() {
-    final platform = Theme.of(context).platform;
-    if (platform == TargetPlatform.iOS || platform == TargetPlatform.macOS) {
-      return Icons.face_retouching_natural;
-    }
-    return Icons.fingerprint;
-  }
 }
-

@@ -63,7 +63,8 @@ class _PrivacyPledgeCardState extends State<PrivacyPledgeCard>
   void initState() {
     super.initState();
 
-    _iconController = AnimationController(vsync: this, duration: _elementDuration);
+    _iconController =
+        AnimationController(vsync: this, duration: _elementDuration);
     _headlineController =
         AnimationController(vsync: this, duration: _elementDuration);
     _bodyController =
@@ -95,8 +96,7 @@ class _PrivacyPledgeCardState extends State<PrivacyPledgeCard>
     _bodySlide = Tween<Offset>(
       begin: const Offset(0.0, 0.08),
       end: Offset.zero,
-    ).animate(
-        CurvedAnimation(parent: _bodyController, curve: Curves.easeOut));
+    ).animate(CurvedAnimation(parent: _bodyController, curve: Curves.easeOut));
 
     if (widget.isActive) {
       _playEntrance();
@@ -146,85 +146,91 @@ class _PrivacyPledgeCardState extends State<PrivacyPledgeCard>
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSizes.space24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Icon in a 120dp circle with a radial gradient from the primary
-          // color at low opacity at the centre fading to transparent at edge.
-          FadeTransition(
-            opacity: _iconFade,
-            child: SlideTransition(
-              position: _iconSlide,
-              child: Semantics(
-                label: widget.headline,
-                child: Container(
-                  width: 120,
-                  height: 120,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [
-                        AppColors.primary.withAlpha(26), // ~10% opacity centre
-                        AppColors.primary.withAlpha(0),  // transparent edge
-                      ],
-                      stops: const [0.0, 1.0],
+    return LayoutBuilder(builder: (context, constraints) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: AppSizes.space24),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              // Icon in a 120dp circle with a radial gradient from the primary
+              // color at low opacity at the centre fading to transparent at edge.
+              FadeTransition(
+                opacity: _iconFade,
+                child: SlideTransition(
+                  position: _iconSlide,
+                  child: Semantics(
+                    label: widget.headline,
+                    child: Container(
+                      width: 120,
+                      height: 120,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            AppColors.primary
+                                .withAlpha(26), // ~10% opacity centre
+                            AppColors.primary.withAlpha(0), // transparent edge
+                          ],
+                          stops: const [0.0, 1.0],
+                        ),
+                      ),
+                      child: Icon(
+                        widget.icon,
+                        size: 56,
+                        color: AppColors.primary,
+                      ),
                     ),
                   ),
-                  child: Icon(
-                    widget.icon,
-                    size: 56,
-                    color: AppColors.primary,
+                ),
+              ),
+
+              const SizedBox(height: AppSizes.space40),
+
+              // Headline — bold, centered, with gentle letter spacing.
+              FadeTransition(
+                opacity: _headlineFade,
+                child: SlideTransition(
+                  position: _headlineSlide,
+                  child: Text(
+                    widget.headline,
+                    style: AppTypography.heading2.copyWith(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.2,
+                    ),
+                    textAlign: TextAlign.center,
                   ),
                 ),
               ),
-            ),
-          ),
 
-          const SizedBox(height: AppSizes.space40),
+              const SizedBox(height: AppSizes.space20),
 
-          // Headline — bold, centered, with gentle letter spacing.
-          FadeTransition(
-            opacity: _headlineFade,
-            child: SlideTransition(
-              position: _headlineSlide,
-              child: Text(
-                widget.headline,
-                style: AppTypography.heading2.copyWith(
-                  color: AppColors.textPrimary,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.2,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-
-          const SizedBox(height: AppSizes.space20),
-
-          // Body — warm gray, centered, constrained width for comfortable
-          // reading line length.
-          FadeTransition(
-            opacity: _bodyFade,
-            child: SlideTransition(
-              position: _bodySlide,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 280),
-                child: Text(
-                  widget.body,
-                  style: AppTypography.body1.copyWith(
-                    color: AppColors.textSecondary,
-                    height: 1.6,
+              // Body — warm gray, centered, constrained width for comfortable
+              // reading line length.
+              FadeTransition(
+                opacity: _bodyFade,
+                child: SlideTransition(
+                  position: _bodySlide,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 280),
+                    child: Text(
+                      widget.body,
+                      style: AppTypography.body1.copyWith(
+                        color: AppColors.textPrimary,
+                        height: 1.6,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
                   ),
-                  textAlign: TextAlign.center,
                 ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
-    );
+        ),
+      );
+    });
   }
 }

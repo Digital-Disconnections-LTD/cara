@@ -16,8 +16,9 @@ class SolaDateUtils {
     final from = start.startOfDay;
     final to = end.startOfDay;
     if (to.isBefore(from)) return [];
-    final days = to.difference(from).inDays + 1;
-    return List.generate(days, (i) => DateTime(from.year, from.month, from.day + i));
+    final days = calendarDaysBetween(from, to) + 1;
+    return List.generate(
+        days, (i) => DateTime(from.year, from.month, from.day + i));
   }
 
   /// Returns the first [DateTime] of the month that contains [date].
@@ -35,10 +36,16 @@ class SolaDateUtils {
     return !d.isBefore(start.startOfDay) && !d.isAfter(end.startOfDay);
   }
 
+  /// Signed calendar-day distance, including across daylight-saving changes.
+  static int calendarDaysBetween(DateTime start, DateTime end) =>
+      DateTime.utc(end.year, end.month, end.day)
+          .difference(DateTime.utc(start.year, start.month, start.day))
+          .inDays;
+
   /// Returns the number of whole days between [start] and [end].
   /// Always non-negative; order of arguments does not matter.
   static int daysBetween(DateTime start, DateTime end) {
-    return start.startOfDay.difference(end.startOfDay).inDays.abs();
+    return calendarDaysBetween(start, end).abs();
   }
 
   // ---------------------------------------------------------------------------
@@ -54,8 +61,7 @@ class SolaDateUtils {
       DateFormat('MMM d, y').format(date);
 
   /// Formats [date] as "Feb 22".
-  static String formatShort(DateTime date) =>
-      DateFormat('MMM d').format(date);
+  static String formatShort(DateTime date) => DateFormat('MMM d').format(date);
 
   /// Formats [date] as "22 Feb – 14 Mar" style range string.
   static String formatRange(DateTime start, DateTime end) {

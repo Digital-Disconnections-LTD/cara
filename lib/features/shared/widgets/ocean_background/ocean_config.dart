@@ -1,5 +1,3 @@
-import 'package:flutter/material.dart';
-
 /// Wave physics and particle configuration for the ocean background.
 abstract class OceanConfig {
   // Horizon position (fraction of screen height from top)

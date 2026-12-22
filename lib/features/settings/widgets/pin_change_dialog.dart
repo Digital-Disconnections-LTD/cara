@@ -1,351 +1,295 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_sizes.dart';
-import '../../../core/constants/app_typography.dart';
 import '../../../providers/auth_providers.dart';
 import '../../auth/widgets/pin_input.dart';
 import '../../onboarding/widgets/pin_pad.dart';
+import 'settings_section.dart';
 
-enum _PinChangeStep { current, newPin, confirm }
+enum PinChangeMode { regular, enableDuress, changeDuress, disableDuress }
+
+enum _PinStep { current, choose, confirm, review }
 
 class PinChangeDialog extends ConsumerStatefulWidget {
-  const PinChangeDialog({super.key});
+  const PinChangeDialog({super.key, this.mode = PinChangeMode.regular});
+
+  final PinChangeMode mode;
 
   @override
   ConsumerState<PinChangeDialog> createState() => _PinChangeDialogState();
 }
 
 class _PinChangeDialogState extends ConsumerState<PinChangeDialog> {
-  _PinChangeStep _step = _PinChangeStep.current;
-  String _currentPin = '';
-  String _newPin = '';
-  String _confirmPin = '';
-  String? _errorMessage;
-  bool _isVerifying = false;
+  final _shake = GlobalKey<PinInputState>();
+  final _scroll = ScrollController();
+  _PinStep _step = _PinStep.current;
+  String _regular = '';
+  String _proposed = '';
+  String _digits = '';
+  String? _error;
+  bool _busy = false;
 
-  final _currentShakeKey = GlobalKey<PinInputState>();
-  final _newShakeKey = GlobalKey<PinInputState>();
-  final _confirmShakeKey = GlobalKey<PinInputState>();
+  bool get _duress => widget.mode != PinChangeMode.regular;
+  bool get _disabling => widget.mode == PinChangeMode.disableDuress;
 
-  static const int _maxPin = 6;
-  static const int _minPin = 4;
-  String get _activePin {
-    switch (_step) {
-      case _PinChangeStep.current: return _currentPin;
-      case _PinChangeStep.newPin: return _newPin;
-      case _PinChangeStep.confirm: return _confirmPin;
-    }
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
-  GlobalKey<PinInputState> get _activeShakeKey {
-    switch (_step) {
-      case _PinChangeStep.current: return _currentShakeKey;
-      case _PinChangeStep.newPin: return _newShakeKey;
-      case _PinChangeStep.confirm: return _confirmShakeKey;
-    }
-  }
-
-  String get _stepTitle {
-    switch (_step) {
-      case _PinChangeStep.current: return 'Enter current PIN';
-      case _PinChangeStep.newPin: return 'Enter new PIN';
-      case _PinChangeStep.confirm: return 'Confirm new PIN';
-    }
-  }
-
-  String _stepSubtitle() {
-    switch (_step) {
-      case _PinChangeStep.current:
-        return 'Verify your identity before changing your PIN.';
-      case _PinChangeStep.newPin:
-        return 'Choose a new 4-6 digit PIN.';
-      case _PinChangeStep.confirm:
-        return 'Enter your new PIN again to confirm.';
-    }
-  }
-  void _onDigit(String digit) {
-    if (_activePin.length >= _maxPin) return;
+  void _reset(_PinStep step, [String? error]) {
     setState(() {
-      _errorMessage = null;
-      switch (_step) {
-        case _PinChangeStep.current: _currentPin += digit; break;
-        case _PinChangeStep.newPin: _newPin += digit; break;
-        case _PinChangeStep.confirm: _confirmPin += digit; break;
-      }
+      _step = step;
+      if (step == _PinStep.current) _regular = '';
+      if (step == _PinStep.current || step == _PinStep.choose) _proposed = '';
+      _digits = '';
+      _error = error;
+      _busy = false;
     });
-    if (_activePin.length == _maxPin) _handleAutoAdvance();
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    if (error != null) _shake.currentState?.shake();
+  }
+
+  void _onDigit(String digit) {
+    if (_busy || _digits.length >= 6) return;
+    setState(() {
+      _error = null;
+      _digits += digit;
+    });
+    // Preserve the usual PIN flow. Duress always requires an explicit action.
+    if (!_duress && _digits.length == 6) _continue();
   }
 
   void _onBackspace() {
+    if (_busy || _digits.isEmpty) return;
     setState(() {
-      _errorMessage = null;
-      switch (_step) {
-        case _PinChangeStep.current:
-          if (_currentPin.isNotEmpty) {
-            _currentPin = _currentPin.substring(0, _currentPin.length - 1);
-          }
-          break;
-        case _PinChangeStep.newPin:
-          if (_newPin.isNotEmpty) {
-            _newPin = _newPin.substring(0, _newPin.length - 1);
-          }
-          break;
-        case _PinChangeStep.confirm:
-          if (_confirmPin.isNotEmpty) {
-            _confirmPin = _confirmPin.substring(0, _confirmPin.length - 1);
-          }
-          break;
-      }
+      _error = null;
+      _digits = _digits.substring(0, _digits.length - 1);
     });
   }
 
-  Future<void> _handleAutoAdvance() async {
+  Future<void> _continue() async {
+    if (_busy) return;
+    final sixRequired = _duress && _step != _PinStep.current;
+    if (_step != _PinStep.review && _digits.length < (sixRequired ? 6 : 4)) {
+      setState(() => _error =
+          sixRequired ? 'Enter all 6 digits.' : 'Enter at least 4 digits.');
+      _shake.currentState?.shake();
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+      return;
+    }
     switch (_step) {
-      case _PinChangeStep.current: await _verifyCurrentPin(); break;
-      case _PinChangeStep.newPin:
-        if (_newPin.length >= _minPin) {
-          setState(() => _step = _PinChangeStep.confirm);
+      case _PinStep.current:
+        setState(() => _busy = true);
+        try {
+          final valid = await ref.read(pinManagerProvider).verifyPin(_digits);
+          if (!mounted) return;
+          if (!valid) {
+            _reset(_PinStep.current, 'Incorrect PIN. Try again.');
+            return;
+          }
+          _regular = _digits;
+          _reset(_disabling ? _PinStep.review : _PinStep.choose);
+        } catch (_) {
+          if (mounted) {
+            _reset(_PinStep.current, 'Couldn’t verify your PIN. Try again.');
+          }
         }
-        break;
-      case _PinChangeStep.confirm: await _confirmNewPin(); break;
+      case _PinStep.choose:
+        if (_duress && _digits.startsWith(_regular.substring(0, 4))) {
+          _reset(_PinStep.choose,
+              'The first four digits match your regular PIN. Choose a different PIN.');
+          return;
+        }
+        _proposed = _digits;
+        _reset(_PinStep.confirm);
+      case _PinStep.confirm:
+        if (_digits != _proposed) {
+          _reset(_PinStep.confirm, 'PINs do not match. Try again.');
+          return;
+        }
+        if (_duress) {
+          _reset(_PinStep.review);
+        } else {
+          await _save();
+        }
+      case _PinStep.review:
+        await _save();
     }
   }
 
-  Future<void> _onContinue() async {
-    if (_activePin.length < _minPin) {
-      setState(() => _errorMessage = 'PIN must be at least $_minPin digits');
-      _activeShakeKey.currentState?.shake();
-      return;
-    }
-    await _handleAutoAdvance();
-  }
-  Future<void> _verifyCurrentPin() async {
-    if (_isVerifying) return;
-    setState(() => _isVerifying = true);
-    final pinManager = ref.read(pinManagerProvider);
-    final valid = await pinManager.verifyPin(_currentPin);
-    if (!mounted) return;
-    setState(() => _isVerifying = false);
-    if (valid) {
-      setState(() { _step = _PinChangeStep.newPin; _errorMessage = null; });
-    } else {
-      setState(() {
-        _currentPin = '';
-        _errorMessage = 'Incorrect PIN. Try again.';
-      });
-      _currentShakeKey.currentState?.shake();
-    }
-  }
-
-  Future<void> _confirmNewPin() async {
-    if (_newPin != _confirmPin) {
-      setState(() {
-        _confirmPin = '';
-        _errorMessage = 'PINs do not match. Try again.';
-      });
-      _confirmShakeKey.currentState?.shake();
-      return;
-    }
-    if (_isVerifying) return;
-    setState(() => _isVerifying = true);
+  Future<void> _save() async {
+    setState(() => _busy = true);
     try {
-      final authService = ref.read(authServiceProvider);
-      await authService.changePIn(_currentPin, _newPin);
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isVerifying = false;
-        _errorMessage = 'Failed to update PIN. Please try again.';
-      });
-      _confirmShakeKey.currentState?.shake();
-    }
-  }
-  void _onBack() {
-    switch (_step) {
-      case _PinChangeStep.current:
-        Navigator.of(context).pop(false);
-        break;
-      case _PinChangeStep.newPin:
-        setState(() {
-          _step = _PinChangeStep.current;
-          _currentPin = '';
-          _newPin = '';
-          _errorMessage = null;
-        });
-        break;
-      case _PinChangeStep.confirm:
-        setState(() {
-          _step = _PinChangeStep.newPin;
-          _newPin = '';
-          _confirmPin = '';
-          _errorMessage = null;
-        });
-        break;
+      if (_duress) {
+        await ref.read(pinManagerProvider).configureDuressPin(
+              _regular,
+              _disabling ? null : _proposed,
+            );
+      } else {
+        await ref.read(authServiceProvider).changePIn(_regular, _proposed);
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } on ArgumentError catch (e) {
+      if (mounted) _reset(_PinStep.current, e.message.toString());
+    } catch (_) {
+      if (mounted) {
+        _reset(_PinStep.current, 'Couldn’t update your PIN. Please try again.');
+      }
     }
   }
 
-  Widget _buildPinInput() {
-    switch (_step) {
-      case _PinChangeStep.current:
-        return PinInput(key: _currentShakeKey,
-            pinLength: _currentPin.length,
-            maxLength: _maxPin, errorMessage: _errorMessage);
-      case _PinChangeStep.newPin:
-        return PinInput(key: _newShakeKey,
-            pinLength: _newPin.length,
-            maxLength: _maxPin, errorMessage: _errorMessage);
-      case _PinChangeStep.confirm:
-        return PinInput(key: _confirmShakeKey,
-            pinLength: _confirmPin.length,
-            maxLength: _maxPin, errorMessage: _errorMessage);
-    }
-  }
+  String get _title => switch (_step) {
+        _PinStep.current => _duress ? 'Enter regular PIN' : 'Enter current PIN',
+        _PinStep.choose => _duress ? 'Choose duress PIN' : 'Enter new PIN',
+        _PinStep.confirm => _duress ? 'Confirm duress PIN' : 'Confirm new PIN',
+        _PinStep.review =>
+          _disabling ? 'Turn off duress PIN?' : 'Before you activate',
+      };
+
+  String get _description => switch (_step) {
+        _PinStep.current when _disabling =>
+          'Verify your identity to turn off the duress PIN.',
+        _PinStep.current when _duress =>
+          'Verify your regular PIN to set up a separate PIN that erases Cara data.',
+        _PinStep.current => 'Verify your identity before changing your PIN.',
+        _PinStep.choose when _duress =>
+          'Choose 6 digits. The first four must differ from the first four of your regular PIN.',
+        _PinStep.choose => 'Choose a new 4–6 digit PIN.',
+        _PinStep.confirm => 'Enter the same PIN again to confirm.',
+        _PinStep.review when _disabling =>
+          'Your regular PIN and all Cara data will stay on this device.',
+        _PinStep.review =>
+          'Entering the duress PIN on Cara’s lock screen immediately deletes all Cara data on this device without a confirmation prompt. This cannot be undone.\n\nCara cannot erase external exports, backups or app store records.\n\nIf you use biometric unlock, you’ll need to select it manually on the lock screen.',
+      };
+
+  String get _action => switch (_step) {
+        _PinStep.confirm when !_duress => 'Change PIN',
+        _PinStep.review when _disabling => 'Turn off duress PIN',
+        _PinStep.review when widget.mode == PinChangeMode.changeDuress =>
+          'Activate new duress PIN',
+        _PinStep.review => 'Activate duress PIN',
+        _ => 'Continue',
+      };
+
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return Dialog.fullscreen(
-      backgroundColor: AppColors.background,
-      child: SafeArea(
-        child: Padding(
-          padding: EdgeInsets.only(
-            left: AppSizes.pagePadding,
-            right: AppSizes.pagePadding,
-            top: AppSizes.space8,
-            bottom: bottomInset + AppSizes.space16,
-          ),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    color: AppColors.textPrimary,
-                    tooltip: 'Cancel',
-                    onPressed: () => Navigator.of(context).pop(false),
-                  ),
-                  const Spacer(),
-                  _StepIndicator(
-                    currentStep: _step.index,
-                    totalSteps: _PinChangeStep.values.length,
-                  ),
-                  const Spacer(),
-                  const SizedBox(width: 48),
-                ],
-              ),
-              const SizedBox(height: AppSizes.space32),
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withAlpha(20),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.lock_reset_rounded,
-                    color: AppColors.primary, size: AppSizes.iconLarge),
-              ),
-              const SizedBox(height: AppSizes.space24),
-              AnimatedSwitcher(
-                duration: Duration(milliseconds: AppSizes.animStandard),
-                child: Text(_stepTitle, key: ValueKey(_step),
-                    style: AppTypography.heading2,
-                    textAlign: TextAlign.center),
-              ),
-              const SizedBox(height: AppSizes.space8),
-              Text(_stepSubtitle(),
-                  style: AppTypography.body2
-                      .copyWith(color: AppColors.textSecondary),
-                  textAlign: TextAlign.center),
-              const SizedBox(height: AppSizes.space32),
-              _buildPinInput(),
-              const Spacer(),
-              PinPad(onDigit: _onDigit, onBackspace: _onBackspace),
-              const SizedBox(height: AppSizes.space16),
-              Row(
-                children: [
-                  if (_step != _PinChangeStep.current) ...[
+    final theme = Theme.of(context);
+    final accent = settingsAccent(context);
+    final review = _step == _PinStep.review;
+    final warning = review && !_disabling;
+    return PopScope(
+      canPop: !_busy,
+      child: Dialog.fullscreen(
+        backgroundColor: theme.scaffoldBackgroundColor,
+        child: SafeArea(
+          child: SingleChildScrollView(
+            controller: _scroll,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(children: [
+                  Row(children: [
+                    IconButton(
+                      tooltip: 'Cancel',
+                      onPressed:
+                          _busy ? null : () => Navigator.pop(context, false),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
                     Expanded(
-                      child: OutlinedButton(
-                        onPressed: _onBack,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.primary,
-                          side: const BorderSide(color: AppColors.primary),
-                          minimumSize: const Size(0, AppSizes.buttonHeight),
-                          shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(AppSizes.radiusPill),
-                          ),
-                        ),
-                        child: const Text('Back'),
-                      ),
+                        child: Text(_duress ? 'Duress PIN' : 'Change PIN',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.titleMedium)),
+                    const SizedBox(width: 48),
+                  ]),
+                  const SizedBox(height: 24),
+                  CircleAvatar(
+                    radius: 30,
+                    backgroundColor:
+                        (warning ? theme.colorScheme.error : accent)
+                            .withAlpha(24),
+                    child: Icon(
+                        warning
+                            ? Icons.warning_amber_rounded
+                            : Icons.lock_reset_rounded,
+                        color: warning ? theme.colorScheme.error : accent,
+                        size: 32),
+                  ),
+                  const SizedBox(height: 14),
+                  Semantics(
+                      header: true,
+                      liveRegion: true,
+                      child: Text(_title,
+                          style: theme.textTheme.headlineMedium,
+                          textAlign: TextAlign.center)),
+                  const SizedBox(height: 8),
+                  Text(_description,
+                      textAlign: review ? TextAlign.start : TextAlign.center,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant)),
+                  if (!review) ...[
+                    const SizedBox(height: 24),
+                    Semantics(
+                      label: '${_digits.length} digits entered',
+                      child: PinInput(
+                          key: _shake,
+                          pinLength: _digits.length,
+                          maxLength: 6,
+                          dotColor: accent,
+                          emptyDotColor: theme.colorScheme.outline),
                     ),
-                    const SizedBox(width: AppSizes.space12),
-                  ],
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: _isVerifying ? null : _onContinue,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: AppColors.surface,
-                        minimumSize: const Size(0, AppSizes.buttonHeight),
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(AppSizes.radiusPill),
-                        ),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Semantics(
+                            liveRegion: true,
+                            child: Text(_error!,
+                                style:
+                                    TextStyle(color: theme.colorScheme.error),
+                                textAlign: TextAlign.center)),
                       ),
-                      child: _isVerifying
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: AppColors.surface))
-                          : Text(
-                              _step == _PinChangeStep.confirm
-                                  ? 'Change PIN'
-                                  : 'Continue',
-                              style: AppTypography.button),
+                    const SizedBox(height: 16),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 232),
+                      child: MediaQuery.withClampedTextScaling(
+                          maxScaleFactor: 1.4,
+                          child: PinPad(
+                              onDigit: _onDigit, onBackspace: _onBackspace)),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, AppSizes.buttonHeight)),
+                      onPressed: _busy ? null : _continue,
+                      child: _busy
+                          ? const SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : Text(_action, textAlign: TextAlign.center),
                     ),
                   ),
-                ],
+                  if (_step != _PinStep.current)
+                    TextButton(
+                      style: TextButton.styleFrom(foregroundColor: accent),
+                      onPressed: _busy
+                          ? null
+                          : () => _reset(_step == _PinStep.choose || _disabling
+                              ? _PinStep.current
+                              : _PinStep.choose),
+                      child: const Text('Back'),
+                    ),
+                ]),
               ),
-            ],
+            ),
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Progress dots showing current step in the PIN change flow.
-class _StepIndicator extends StatelessWidget {
-  const _StepIndicator(
-      {required this.currentStep, required this.totalSteps});
-  final int currentStep;
-  final int totalSteps;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: List.generate(totalSteps, (i) {
-        final active = i <= currentStep;
-        return AnimatedContainer(
-          duration: Duration(milliseconds: AppSizes.animStandard),
-          curve: Curves.easeOut,
-          margin: const EdgeInsets.symmetric(horizontal: 3),
-          width: active ? 20.0 : 8.0,
-          height: 8,
-          decoration: BoxDecoration(
-            color: active ? AppColors.primary : AppColors.divider,
-            borderRadius: BorderRadius.circular(AppSizes.radiusPill),
-          ),
-        );
-      }),
     );
   }
 }

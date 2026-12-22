@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_sizes.dart';
-import '../../../core/constants/app_typography.dart';
+import 'settings_section.dart';
 
 /// A single row inside a [SettingsSection].
 ///
@@ -74,14 +74,9 @@ class SettingsTile extends StatelessWidget {
   /// When false, dims the tile and ignores taps.
   final bool enabled;
 
-  Color get _iconColor =>
-      isDestructive ? AppColors.error : AppColors.primary;
-
-  Color get _titleColor =>
-      isDestructive ? AppColors.error : AppColors.textPrimary;
-
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final tile = Semantics(
       button: onTap != null,
       enabled: enabled,
@@ -110,7 +105,9 @@ class SettingsTile extends StatelessWidget {
                   // Leading icon
                   _LeadingIconBox(
                     icon: icon,
-                    color: _iconColor,
+                    color: isDestructive
+                        ? AppColors.error
+                        : settingsAccent(context),
                   ),
                   const SizedBox(width: AppSizes.space12),
                   // Title + subtitle
@@ -122,16 +119,18 @@ class SettingsTile extends StatelessWidget {
                       children: [
                         Text(
                           title,
-                          style: AppTypography.body1.copyWith(
-                            color: _titleColor,
+                          style: theme.textTheme.bodyLarge!.copyWith(
+                            color: isDestructive
+                                ? AppColors.error
+                                : theme.colorScheme.onSurface,
                           ),
                         ),
                         if (subtitle != null) ...[
                           const SizedBox(height: AppSizes.space2),
                           Text(
                             subtitle!,
-                            style: AppTypography.caption.copyWith(
-                              color: AppColors.textSecondary,
+                            style: theme.textTheme.bodySmall!.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ],

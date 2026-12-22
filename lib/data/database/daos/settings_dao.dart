@@ -17,6 +17,8 @@ class SettingsDao extends DatabaseAccessor<AppDatabase>
     with _$SettingsDaoMixin {
   SettingsDao(super.db);
 
+  static const cycleSetupStart = 'cycle_setup_start';
+
   // ---------------------------------------------------------------------------
   // Queries
   // ---------------------------------------------------------------------------

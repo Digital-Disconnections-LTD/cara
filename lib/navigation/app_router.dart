@@ -7,6 +7,7 @@ import '../features/calendar/screens/calendar_screen.dart';
 import '../features/insights/screens/insights_screen.dart';
 import '../features/log/screens/log_screen.dart';
 import '../features/onboarding/screens/biometric_setup_screen.dart';
+import '../features/onboarding/screens/duress_setup_screen.dart';
 import '../features/onboarding/screens/cycle_setup_screen.dart';
 import '../features/onboarding/screens/onboarding_screen.dart';
 import '../features/onboarding/screens/pin_setup_screen.dart';
@@ -16,6 +17,7 @@ import '../features/settings/screens/settings_screen.dart';
 import '../features/shared/widgets/ocean_background/ocean_background.dart';
 import '../features/shared/widgets/sola_bottom_nav.dart';
 import '../providers/auth_providers.dart';
+import '../providers/database_provider.dart';
 import 'auth_guard.dart';
 import 'route_names.dart';
 
@@ -45,13 +47,21 @@ CustomTransitionPage<void> _fadePage({
 // Shell scaffold - wraps tabs with SolaBottomNav
 // ---------------------------------------------------------------------------
 
-class _ShellScaffold extends StatelessWidget {
+class _ShellScaffold extends ConsumerWidget {
   const _ShellScaffold({required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Calendar and settings read synchronous DAOs. Avoid showing a false
+    // load failure during the first encrypted database open after unlock.
+    final database = ref.watch(databaseProvider);
+    if (database.isLoading && !database.hasValue) {
+      return const OceanBackground(
+        child: Center(child: CircularProgressIndicator(color: Colors.white)),
+      );
+    }
     return OceanBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -102,6 +112,13 @@ final routerProvider = Provider<GoRouter>((ref) {
             pageBuilder: (context, state) => _fadePage(
               state: state,
               child: const PinSetupScreen(),
+            ),
+          ),
+          GoRoute(
+            path: 'duress',
+            pageBuilder: (context, state) => _fadePage(
+              state: state,
+              child: const DuressSetupScreen(),
             ),
           ),
           GoRoute(
@@ -241,4 +258,3 @@ class _AuthStateListenable extends ChangeNotifier {
     super.dispose();
   }
 }
-

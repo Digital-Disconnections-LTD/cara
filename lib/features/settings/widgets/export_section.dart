@@ -12,6 +12,7 @@ import '../../../providers/cycle_providers.dart';
 import '../../../providers/export_providers.dart';
 import '../../../services/export/export_service.dart';
 import '../../shared/widgets/sola_button.dart';
+import 'settings_section.dart';
 
 /// Inline export widget embedded in the Data section of SettingsScreen.
 ///
@@ -46,10 +47,7 @@ class _ExportSectionState extends ConsumerState<ExportSection> {
         range: _range,
         startDate: startDate,
         endDate: now,
-        cycles: cycles
-            .map((c) => c as dynamic)
-            .toList()
-            .cast(),
+        cycles: cycles.map((c) => c as dynamic).toList().cast(),
         dailyData: const [],
         stats: null,
       );
@@ -61,6 +59,7 @@ class _ExportSectionState extends ConsumerState<ExportSection> {
         file = await exportService.exportPdf(_range, data);
       }
 
+      if (!mounted) return;
       await exportService.shareFile(file);
 
       if (!mounted) return;
@@ -78,6 +77,8 @@ class _ExportSectionState extends ConsumerState<ExportSection> {
   Widget build(BuildContext context) {
     final status = ref.watch(exportStatusProvider);
     final isGenerating = status == ExportStatus.generating;
+    final accent = settingsAccent(context);
+    final ink = Theme.of(context).colorScheme.onSurfaceVariant;
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -86,30 +87,24 @@ class _ExportSectionState extends ConsumerState<ExportSection> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Format selector
-          Text('Format',
-              style: AppTypography.caption
-                  .copyWith(color: AppColors.textSecondary)),
+          Text('Format', style: AppTypography.caption.copyWith(color: ink)),
           const SizedBox(height: AppSizes.space8),
-          Row(
+          Wrap(
             children: ExportFormat.values.map((f) {
               final selected = _format == f;
               return Padding(
-                padding:
-                    const EdgeInsets.only(right: AppSizes.space8),
+                padding: const EdgeInsets.only(right: AppSizes.space8),
                 child: ChoiceChip(
                   label: Text(f.displayName),
                   selected: selected,
                   onSelected: (_) => setState(() => _format = f),
-                  selectedColor: AppColors.primary.withAlpha(26),
+                  selectedColor: accent.withAlpha(26),
                   labelStyle: AppTypography.chip.copyWith(
-                    color: selected
-                        ? AppColors.primary
-                        : AppColors.textSecondary,
-                    fontWeight:
-                        selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? accent : ink,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   ),
                   side: BorderSide(
-                    color: selected ? AppColors.primary : AppColors.divider,
+                    color: selected ? accent : AppColors.divider,
                   ),
                 ),
               );
@@ -117,9 +112,7 @@ class _ExportSectionState extends ConsumerState<ExportSection> {
           ),
           const SizedBox(height: AppSizes.space16),
           // Range selector
-          Text('Date Range',
-              style: AppTypography.caption
-                  .copyWith(color: AppColors.textSecondary)),
+          Text('Date Range', style: AppTypography.caption.copyWith(color: ink)),
           const SizedBox(height: AppSizes.space8),
           Wrap(
             spacing: AppSizes.space8,
@@ -130,26 +123,27 @@ class _ExportSectionState extends ConsumerState<ExportSection> {
                 label: Text(r.displayName),
                 selected: selected,
                 onSelected: (_) => setState(() => _range = r),
-                selectedColor: AppColors.primary.withAlpha(26),
+                selectedColor: accent.withAlpha(26),
                 labelStyle: AppTypography.chip.copyWith(
-                  color: selected
-                      ? AppColors.primary
-                      : AppColors.textSecondary,
-                  fontWeight:
-                      selected ? FontWeight.w600 : FontWeight.w400,
+                  color: selected ? accent : ink,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                 ),
                 side: BorderSide(
-                  color: selected ? AppColors.primary : AppColors.divider,
+                  color: selected ? accent : AppColors.divider,
                 ),
               );
             }).toList(),
           ),
           const SizedBox(height: AppSizes.space20),
           SolaButton(
-            label: isGenerating ? 'Generating...' : 'Export ${_format.displayName}',
+            label: isGenerating
+                ? 'Generating...'
+                : 'Export ${_format.displayName}',
             isFullWidth: true,
             isLoading: isGenerating,
-            icon: Icons.upload_outlined,
+            icon: MediaQuery.textScalerOf(context).scale(14) > 18
+                ? null
+                : Icons.upload_outlined,
             onPressed: isGenerating ? null : _onExport,
           ),
           if (status == ExportStatus.complete) ...[
@@ -160,9 +154,10 @@ class _ExportSectionState extends ConsumerState<ExportSection> {
                 const Icon(Icons.check_circle_outline_rounded,
                     color: AppColors.success, size: AppSizes.iconSmall),
                 const SizedBox(width: AppSizes.space4),
-                Text('Export shared successfully',
-                    style: AppTypography.caption
-                        .copyWith(color: AppColors.success)),
+                Flexible(
+                    child: Text('Export shared successfully',
+                        style: AppTypography.caption
+                            .copyWith(color: AppColors.success))),
               ],
             ),
           ],

@@ -72,10 +72,10 @@ class _ShaderPainter extends CustomPainter {
   final OceanPalette palette;
 
   void _setColor(int startIndex, Color color) {
-    shader.setFloat(startIndex, color.red / 255.0);
-    shader.setFloat(startIndex + 1, color.green / 255.0);
-    shader.setFloat(startIndex + 2, color.blue / 255.0);
-    shader.setFloat(startIndex + 3, color.alpha / 255.0);
+    shader.setFloat(startIndex, color.r);
+    shader.setFloat(startIndex + 1, color.g);
+    shader.setFloat(startIndex + 2, color.b);
+    shader.setFloat(startIndex + 3, color.a);
   }
 
   @override

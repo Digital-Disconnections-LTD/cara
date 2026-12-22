@@ -1,137 +1,288 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
 
-import '../../../core/constants/app_colors.dart';
-import '../../../core/constants/app_typography.dart';
 import '../../../core/extensions/date_extensions.dart';
 import '../../../providers/calendar_providers.dart';
+import '../../../providers/cycle_providers.dart';
 import 'day_cell.dart';
 import 'day_detail_sheet.dart';
+import 'period_dates_editor.dart';
 
-/// Wraps [TableCalendar] with Sola-specific custom builders and providers.
-///
-/// - [CalendarBuilders.defaultBuilder] renders [DayCell]
-/// - [CalendarBuilders.selectedBuilder] renders selected [DayCell]
-/// - [CalendarBuilders.todayBuilder] renders today [DayCell]
-/// - [CalendarBuilders.outsideBuilder] renders outside-month [DayCell]
-///
-/// Month data is pre-fetched via [MonthDataCacheNotifier.loadMonth] on
-/// [onPageChanged] so every [DayCell] build is an O(1) map lookup.
-///
-/// Tapping a day opens [DayDetailSheet] as a modal bottom sheet.
 class CycleCalendar extends ConsumerWidget {
   const CycleCalendar({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final selectedDate = ref.watch(selectedDateProvider);
-    final focusedMonth = ref.watch(focusedMonthProvider);
+    final focused = ref.watch(focusedMonthProvider);
+    final month = DateTime(focused.year, focused.month);
+    final current = ref.watch(currentCycleProvider).value;
+    final estimate = ref.watch(predictionProvider).value;
+    final visible = ref.watch(monthDataCacheProvider(month));
+    final days = {
+      for (final data in [
+        ref.watch(
+            monthDataCacheProvider(DateTime(month.year, month.month - 1))),
+        visible,
+        ref.watch(
+            monthDataCacheProvider(DateTime(month.year, month.month + 1))),
+      ])
+        if (data.value != null)
+          for (final day in data.value!.values)
+            day.date: calendarDay(day, current, estimate),
+    };
+    final today = DateTime.now().startOfDay;
+    final colors = Theme.of(context).colorScheme;
+    final weekday = TextStyle(
+        color: colors.onSurfaceVariant,
+        fontWeight: FontWeight.w600,
+        fontSize: 12);
+    final largeText = MediaQuery.textScalerOf(context).scale(12) > 16;
 
-    return TableCalendar<Object>(
-      focusedDay: focusedMonth,
-      firstDay: DateTime(2000),
-      lastDay: DateTime(2100),
-      selectedDayPredicate: (day) => day.isSameDay(selectedDate),
-      calendarFormat: CalendarFormat.month,
-      availableCalendarFormats: const {CalendarFormat.month: ''},
-      startingDayOfWeek: StartingDayOfWeek.monday,
-      sixWeekMonthsEnforced: false,
-      // Header styling
-      headerStyle: HeaderStyle(
-        formatButtonVisible: false,
-        titleCentered: true,
-        titleTextStyle: AppTypography.heading3,
-        leftChevronIcon: const Icon(
-          Icons.chevron_left_rounded,
-          color: AppColors.textPrimary,
+    void showMonth(DateTime day) {
+      ref.read(focusedMonthProvider.notifier).state = day.startOfDay;
+    }
+
+    // TableCalendar uses UTC midnight for civil dates. The cache uses local
+    // midnight. Copy the date fields, never convert the instant to local time.
+    DayMark? markFor(DateTime day) => DayMark.forDay(days[day.startOfDay]);
+    bool hasSymptoms(DateTime day) =>
+        days[day.startOfDay]?.symptomEntries.isNotEmpty ?? false;
+    void details(DateTime day) {
+      HapticFeedback.selectionClick();
+      DayDetailSheet.show(context, day.startOfDay);
+    }
+
+    return Column(
+      children: [
+        _Forecast(onSelect: showMonth),
+        const Divider(indent: 8, endIndent: 8),
+        Padding(
+          padding: const EdgeInsets.only(left: 8, top: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  liveRegion: true,
+                  child: Text(
+                    largeText || MediaQuery.sizeOf(context).width < 380
+                        ? DateFormat.yMMM().format(focused)
+                        : focused.monthYear,
+                    style: const TextStyle(
+                        fontSize: 19,
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.4),
+                  ),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: colors.accent),
+                onPressed: () => focused.monthKey == today.monthKey
+                    ? details(today)
+                    : showMonth(today),
+                child: const Text('Today'),
+              ),
+              IconButton(
+                tooltip: 'Previous month',
+                onPressed: focused.year == 2000 && focused.month == 1
+                    ? null
+                    : () =>
+                        showMonth(DateTime(focused.year, focused.month - 1)),
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              IconButton(
+                tooltip: 'Next month',
+                onPressed: focused.year == 2100 && focused.month == 12
+                    ? null
+                    : () =>
+                        showMonth(DateTime(focused.year, focused.month + 1)),
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ],
+          ),
         ),
-        rightChevronIcon: const Icon(
-          Icons.chevron_right_rounded,
-          color: AppColors.textPrimary,
+        if (visible.hasError)
+          TextButton(
+            onPressed: () => ref.invalidate(monthDataCacheProvider(month)),
+            style: TextButton.styleFrom(foregroundColor: colors.accent),
+            child: const Text('Couldn’t load calendar. Retry'),
+          ),
+        TableCalendar<Object>(
+          focusedDay: focused,
+          currentDay: today,
+          firstDay: DateTime(2000),
+          lastDay: DateTime(2100, 12, 31),
+          headerVisible: false,
+          startingDayOfWeek: StartingDayOfWeek.monday,
+          availableGestures: AvailableGestures.horizontalSwipe,
+          pageAnimationEnabled: !MediaQuery.disableAnimationsOf(context),
+          daysOfWeekHeight: MediaQuery.textScalerOf(context).scale(12) + 16,
+          rowHeight: 46,
+          daysOfWeekStyle: DaysOfWeekStyle(
+            weekdayStyle: weekday,
+            weekendStyle: weekday,
+            dowTextFormatter: (day, locale) =>
+                DateFormat(largeText ? 'EEEEE' : 'EEE', locale).format(day),
+          ),
+          calendarStyle: const CalendarStyle(outsideDaysVisible: false),
+          calendarBuilders: CalendarBuilders<Object>(
+            prioritizedBuilder: (context, day, _) {
+              final mark = markFor(day);
+              bool fertile(int offset) =>
+                  markFor(day.add(Duration(days: offset))) == DayMark.fertile;
+              return DayCell(
+                day: day,
+                mark: mark,
+                hasSymptoms: hasSymptoms(day),
+                isToday: day.isSameDay(today),
+                joinLeft: mark == DayMark.fertile &&
+                    day.weekday != DateTime.monday &&
+                    day.day > 1 &&
+                    fertile(-1),
+                joinRight: mark == DayMark.fertile &&
+                    day.weekday != DateTime.sunday &&
+                    day.day != DateUtils.getDaysInMonth(day.year, day.month) &&
+                    fertile(1),
+              );
+            },
+            // TableCalendar excludes child semantics from its date label.
+            // Sibling markers let screen readers hear both date and status.
+            markerBuilder: (context, day, _) => Semantics(
+              button: true,
+              label: [
+                if (day.isSameDay(today)) 'Today',
+                if (markFor(day) case final mark?) mark.label,
+                if (hasSymptoms(day)) 'Symptoms logged',
+              ].join(', '),
+            ),
+          ),
+          onDaySelected: (date, _) => details(date),
+          onPageChanged: showMonth,
         ),
-      ),
-      // Day-of-week row styling
-      daysOfWeekStyle: DaysOfWeekStyle(
-        weekdayStyle: AppTypography.overline.copyWith(
-          color: AppColors.textSecondary,
-          letterSpacing: 0.5,
+        const SizedBox(height: 10),
+        const Divider(indent: 8, endIndent: 8),
+        const Padding(
+            padding: EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+            child: CalendarLegend()),
+        FilledButton.icon(
+          onPressed: () => showPeriodDatesEditor(context, focused),
+          style: FilledButton.styleFrom(
+              backgroundColor: colors.period,
+              foregroundColor: colors.surface,
+              minimumSize: const Size(0, 46)),
+          icon: const Icon(Icons.edit_calendar_rounded, size: 18),
+          label: const Text('Edit period dates'),
         ),
-        weekendStyle: AppTypography.overline.copyWith(
-          color: AppColors.textSecondary,
-          letterSpacing: 0.5,
-        ),
-      ),
-      // Calendar styling
-      calendarStyle: const CalendarStyle(
-        cellMargin: EdgeInsets.all(2),
-        outsideDaysVisible: true,
-        defaultDecoration: BoxDecoration(),
-        todayDecoration: BoxDecoration(),
-        selectedDecoration: BoxDecoration(),
-        outsideDecoration: BoxDecoration(),
-        weekendDecoration: BoxDecoration(),
-        markerDecoration: BoxDecoration(),
-      ),
-      // Custom day builders using cached DayDataModel
-      calendarBuilders: CalendarBuilders<Object>(
-        defaultBuilder: (ctx, day, focusedDay) => _buildCell(
-          ref, day,
-          isSelected: false,
-          isToday: false,
-          isOutsideMonth: false,
-        ),
-        selectedBuilder: (ctx, day, focusedDay) => _buildCell(
-          ref, day,
-          isSelected: true,
-          isToday: false,
-          isOutsideMonth: false,
-        ),
-        todayBuilder: (ctx, day, focusedDay) => _buildCell(
-          ref, day,
-          isSelected: day.isSameDay(selectedDate),
-          isToday: true,
-          isOutsideMonth: false,
-        ),
-        outsideBuilder: (ctx, day, focusedDay) => _buildCell(
-          ref, day,
-          isSelected: false,
-          isToday: false,
-          isOutsideMonth: true,
-        ),
-      ),
-      onDaySelected: (selectedDay, focusedDay) {
-        HapticFeedback.selectionClick();
-        final normalized = DateTime(
-          selectedDay.year, selectedDay.month, selectedDay.day);
-        ref.read(selectedDateProvider.notifier).state = normalized;
-        ref.read(focusedMonthProvider.notifier).state = focusedDay;
-        final dayData = ref.read(dayDataProvider(normalized));
-        DayDetailSheet.show(context, normalized, dayData);
-      },
-      onPageChanged: (focusedDay) {
-        ref.read(focusedMonthProvider.notifier).state = focusedDay;
-        ref.read(monthDataCacheProvider.notifier).loadMonth(focusedDay);
-      },
+        const SizedBox(height: 14),
+      ],
     );
   }
+}
 
-  Widget _buildCell(
-    WidgetRef ref,
-    DateTime day, {
-    required bool isSelected,
-    required bool isToday,
-    required bool isOutsideMonth,
-  }) {
-    final normalized = DateTime(day.year, day.month, day.day);
-    final dayData = ref.watch(dayDataProvider(normalized));
-    return DayCell(
-      day: day,
-      dayData: dayData,
-      isSelected: isSelected,
-      isToday: isToday,
-      isOutsideMonth: isOutsideMonth,
+class _Forecast extends ConsumerWidget {
+  const _Forecast({required this.onSelect});
+  final ValueChanged<DateTime> onSelect;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final result = ref.watch(predictionProvider);
+    final estimate = result.value;
+    final colors = Theme.of(context).colorScheme;
+    if (estimate == null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 18),
+        child: Text(
+          result.hasError
+              ? 'Couldn’t load your estimates.'
+              : result.isLoading
+                  ? 'Loading estimates…'
+                  : 'Tap a date to log a past period, symptoms or notes.',
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+    final fromSettings = ref.watch(isEstimateFromSettingsProvider);
+    final past = estimate.predictedEnd.isBeforeToday;
+
+    Widget range(IconData icon, Color color, String label, DateTime start,
+        DateTime end) {
+      final dates = start.isSameDay(end)
+          ? start.shortFormatted
+          : start.monthKey == end.monthKey
+              ? '${start.shortFormatted}–${end.day}'
+              : '${start.shortFormatted} – ${end.shortFormatted}';
+      return Expanded(
+        child: TextButton(
+          onPressed: () => onSelect(start),
+          style: TextButton.styleFrom(
+            foregroundColor: color,
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 16),
+                  const SizedBox(width: 4),
+                  Flexible(
+                      child: Text(label,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0))),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(dates,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.4,
+                      color: colors.onSurface)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 12),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              range(
+                  Icons.water_drop_outlined,
+                  colors.period,
+                  past ? 'Period estimate' : 'Next period',
+                  estimate.predictedStart,
+                  estimate.predictedEnd),
+              const SizedBox(height: 36, child: VerticalDivider(width: 1)),
+              range(
+                  Icons.eco_outlined,
+                  colors.fertile,
+                  estimate.fertileWindowEnd.isBeforeToday
+                      ? 'Past fertile estimate'
+                      : 'Likely fertile',
+                  estimate.fertileWindowStart,
+                  estimate.fertileWindowEnd),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${fromSettings ? "Based on your settings" : "Estimated dates"} · Not for contraception',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+          ),
+        ],
+      ),
     );
   }
 }

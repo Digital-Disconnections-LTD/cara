@@ -1,93 +1,90 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_sizes.dart';
 import '../../../core/constants/app_typography.dart';
-import 'package:drift/drift.dart' hide Column;
-
-import '../../../data/database/app_database.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../navigation/route_names.dart';
 import '../../../providers/auth_providers.dart';
 import '../../../services/auth/auth_service.dart';
 import '../../../providers/database_provider.dart';
-import '../../../providers/notification_providers.dart';
 import '../../../providers/settings_providers.dart';
 import '../../shared/widgets/sola_scaffold.dart';
+import '../widgets/coffee_support.dart';
 import '../widgets/delete_data_dialog.dart';
+import '../widgets/duress_pin_tile.dart';
+import '../widgets/reminders_section.dart';
 import '../widgets/export_section.dart';
 import '../widgets/pin_change_dialog.dart';
 import '../widgets/settings_section.dart';
 import '../widgets/settings_tile.dart';
 
 /// Settings tab screen.
-///
-/// Five sections:
-///   1. Cycle – default cycle/period length sliders.
-///   2. Notifications – toggles + daily reminder time picker.
-///   3. Security – change PIN, biometric toggle, auto-lock timeout.
-///   4. Data – inline export widget + delete all data.
-///   5. About – version, privacy policy, device-local data badge.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settingsAsync = ref.watch(settingsProvider);
-    final notifsAsync = ref.watch(notificationPrefsProvider);
     final authService = ref.read(authServiceProvider);
-
-    return SolaScaffold(
-      title: 'Settings',
-      padding: EdgeInsets.zero,
-      child: ListView(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSizes.pagePadding,
-          vertical: AppSizes.space16,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+            gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [AppColors.darkBackground.withAlpha(130), Colors.transparent],
+          stops: const [0, .35],
+        )),
+        child: SolaScaffold(
+          padding: EdgeInsets.zero,
+          child: Center(
+              child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 572),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+              children: [
+                Center(
+                    child: Semantics(
+                        header: true,
+                        child: Text('Settings',
+                            style: Theme.of(context)
+                                .textTheme
+                                .headlineMedium!
+                                .copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold)))),
+                const SizedBox(height: 12),
+                settingsAsync.when(
+                  data: (settings) =>
+                      _CycleSection(settings: settings, ref: ref),
+                  loading: () =>
+                      const _SectionSkeleton(title: 'Cycle', rows: 2),
+                  error: (_, __) => const SizedBox.shrink(),
+                ),
+                const SizedBox(height: 12),
+                const RemindersSection(),
+                const SizedBox(height: 12),
+                _SecuritySection(authService: authService),
+                const SizedBox(height: 12),
+                const _DataSection(),
+                const SizedBox(height: 12),
+                const CoffeeSupport(),
+                const SizedBox(height: 12),
+                const _AboutSection(),
+              ],
+            ),
+          )),
         ),
-        children: [
-          // ----------------------------------------------------------------
-          // 1. Cycle
-          // ----------------------------------------------------------------
-          settingsAsync.when(
-            data: (settings) => _CycleSection(settings: settings, ref: ref),
-            loading: () => const _SectionSkeleton(title: 'Cycle', rows: 2),
-            error: (_, __) => const SizedBox.shrink(),
-          ),
-          const SizedBox(height: AppSizes.sectionGap),
-          // ----------------------------------------------------------------
-          // 2. Notifications
-          // ----------------------------------------------------------------
-          notifsAsync.when(
-            data: (prefs) => _NotificationsSection(prefs: prefs, ref: ref),
-            loading: () =>
-                const _SectionSkeleton(title: 'Notifications', rows: 3),
-            error: (_, __) => const SizedBox.shrink(),
-          ),
-          const SizedBox(height: AppSizes.sectionGap),
-          // ----------------------------------------------------------------
-          // 3. Security
-          // ----------------------------------------------------------------
-          _SecuritySection(authService: authService),
-          const SizedBox(height: AppSizes.sectionGap),
-          // ----------------------------------------------------------------
-          // 4. Data
-          // ----------------------------------------------------------------
-          const _DataSection(),
-          const SizedBox(height: AppSizes.sectionGap),
-          // ----------------------------------------------------------------
-          // 5. About
-          // ----------------------------------------------------------------
-          const _AboutSection(),
-          const SizedBox(height: AppSizes.space40),
-        ],
       ),
     );
   }
 }
-// ---------------------------------------------------------------------------
+
 // Cycle section
 // ---------------------------------------------------------------------------
 
@@ -107,12 +104,12 @@ class _CycleSectionState extends State<_CycleSection> {
   @override
   void initState() {
     super.initState();
-    _cycleLength = double.tryParse(
-            widget.settings[kSettingDefaultCycleLength] ?? '') ??
-        28;
-    _periodLength = double.tryParse(
-            widget.settings[kSettingDefaultPeriodLength] ?? '') ??
-        5;
+    _cycleLength =
+        double.tryParse(widget.settings[kSettingDefaultCycleLength] ?? '') ??
+            28;
+    _periodLength =
+        double.tryParse(widget.settings[kSettingDefaultPeriodLength] ?? '') ??
+            5;
   }
 
   Future<void> _saveCycleLength(double v) async {
@@ -155,110 +152,6 @@ class _CycleSectionState extends State<_CycleSection> {
   }
 }
 // ---------------------------------------------------------------------------
-// Notifications section
-// ---------------------------------------------------------------------------
-
-class _NotificationsSection extends StatelessWidget {
-  const _NotificationsSection({required this.prefs, required this.ref});
-  final List<dynamic> prefs;
-  final WidgetRef ref;
-
-  dynamic _pref(String type) =>
-      prefs.firstWhere((p) => p.type == type, orElse: () => null);
-
-  Future<void> _toggleNotif(String type, bool enabled) async {
-    final now = DateTime.now().toUtc().toIso8601String();
-    final dao = ref.read(notificationDaoProvider);
-    await dao.updatePreference(
-      type,
-      NotificationPreferencesTableCompanion(
-        enabled: Value(enabled ? 1 : 0),
-        updatedAt: Value(now),
-      ),
-    );
-    ref.invalidate(notificationPrefsProvider);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final period = _pref('period_approaching');
-    final fertile = _pref('fertile_window');
-    final daily = _pref('daily_reminder');
-
-    return SettingsSection(
-      title: 'Notifications',
-      children: [
-        SettingsTile(
-          icon: Icons.calendar_today_outlined,
-          title: 'Period reminder',
-          subtitle: 'Get notified 2 days before predicted start',
-          trailing: Switch(
-            value: period?.enabled ?? false,
-            onChanged: period != null
-                ? (v) => _toggleNotif('period_approaching', v)
-                : null,
-          ),
-        ),
-        SettingsTile(
-          icon: Icons.favorite_outline_rounded,
-          title: 'Fertile window',
-          subtitle: 'Off by default',
-          trailing: Switch(
-            value: fertile?.enabled ?? false,
-            onChanged: fertile != null
-                ? (v) => _toggleNotif('fertile_window', v)
-                : null,
-          ),
-        ),
-        SettingsTile(
-          icon: Icons.notifications_outlined,
-          title: 'Daily log reminder',
-          subtitle: daily?.timeOfDay != null
-              ? 'Reminds you at ${daily!.timeOfDay}'
-              : 'Tap to set a reminder time',
-          trailing: Switch(
-            value: daily?.enabled ?? false,
-            onChanged: daily != null
-                ? (v) => _toggleNotif('daily_reminder', v)
-                : null,
-          ),
-          onTap: daily?.enabled == true
-              ? () => _pickReminderTime(context, daily)
-              : null,
-        ),
-      ],
-    );
-  }
-
-  Future<void> _pickReminderTime(
-      BuildContext context, dynamic dailyPref) async {
-    final current = dailyPref?.timeOfDay ?? '21:00';
-    final parts = current.split(':');
-    final initTime = TimeOfDay(
-      hour: int.tryParse(parts[0]) ?? 21,
-      minute: int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0,
-    );
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: initTime,
-    );
-    if (picked == null) return;
-    final hh = picked.hour.toString().padLeft(2, '0');
-    final mm = picked.minute.toString().padLeft(2, '0');
-    final timeStr = '$hh:$mm';
-    final now = DateTime.now().toUtc().toIso8601String();
-    final dao = ref.read(notificationDaoProvider);
-    await dao.updatePreference(
-      'daily_reminder',
-      NotificationPreferencesTableCompanion(
-        timeOfDay: Value(timeStr),
-        updatedAt: Value(now),
-      ),
-    );
-    ref.invalidate(notificationPrefsProvider);
-  }
-}
-// ---------------------------------------------------------------------------
 // Security section
 // ---------------------------------------------------------------------------
 
@@ -267,8 +160,7 @@ class _SecuritySection extends ConsumerStatefulWidget {
   final AuthService authService;
 
   @override
-  ConsumerState<_SecuritySection> createState() =>
-      _SecuritySectionState();
+  ConsumerState<_SecuritySection> createState() => _SecuritySectionState();
 }
 
 class _SecuritySectionState extends ConsumerState<_SecuritySection> {
@@ -348,11 +240,17 @@ class _SecuritySectionState extends ConsumerState<_SecuritySection> {
       title: 'Security',
       children: [
         SettingsTile(
+          icon: Icons.lock_rounded,
+          title: 'Lock now',
+          onTap: () => ref.read(authStateProvider.notifier).lock(),
+        ),
+        SettingsTile(
           icon: Icons.lock_outline_rounded,
           title: 'Change PIN',
           subtitle: 'Update your 4-6 digit PIN',
           onTap: () => _changePinTapped(context),
         ),
+        const DuressPinTile(),
         if (_biometricAvailable)
           SettingsTile(
             icon: Icons.fingerprint_rounded,
@@ -425,6 +323,7 @@ class _AboutSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 20;
     return SettingsSection(
       title: 'About',
       children: [
@@ -436,25 +335,26 @@ class _AboutSection extends StatelessWidget {
         SettingsTile(
           icon: Icons.info_outline_rounded,
           title: 'Version',
-          subtitle: '1.0.0',
-          trailing: Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSizes.space8,
-              vertical: AppSizes.space4,
-            ),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withAlpha(20),
-              borderRadius:
-                  BorderRadius.circular(AppSizes.radiusPill),
-            ),
-            child: Text(
-              'Device-local only',
-              style: AppTypography.caption.copyWith(
-                color: AppColors.primary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
+          subtitle: largeText ? '1.0.0  ·  Device-local only' : '1.0.0',
+          trailing: largeText
+              ? null
+              : Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSizes.space8,
+                    vertical: AppSizes.space4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withAlpha(20),
+                    borderRadius: BorderRadius.circular(AppSizes.radiusPill),
+                  ),
+                  child: Text(
+                    'Device-local only',
+                    style: AppTypography.caption.copyWith(
+                      color: settingsAccent(context),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
         ),
       ],
     );
@@ -488,15 +388,15 @@ class _AutoLockSheet extends StatelessWidget {
               AppSizes.pagePadding,
               AppSizes.space8,
             ),
-            child: Text('Auto-lock after', style: AppTypography.heading3),
+            child: Text('Auto-lock after',
+                style: Theme.of(context).textTheme.titleLarge),
           ),
           ...List.generate(options.length, (i) {
             final selected = options[i] == current;
             return ListTile(
               title: Text(labels[i]),
               trailing: selected
-                  ? const Icon(Icons.check_rounded,
-                      color: AppColors.primary)
+                  ? const Icon(Icons.check_rounded, color: AppColors.primary)
                   : null,
               onTap: () => Navigator.of(context).pop(options[i]),
             );
@@ -539,29 +439,37 @@ class _SliderTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(icon, color: AppColors.primary, size: AppSizes.iconMedium),
-              const SizedBox(width: AppSizes.space12),
-              Expanded(
-                child: Text(title, style: AppTypography.body1),
-              ),
-              Text(
-                '${value.round()} $unit',
-                style: AppTypography.body1.copyWith(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
+          SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 12,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(icon,
+                        color: settingsAccent(context),
+                        size: AppSizes.iconMedium),
+                    const SizedBox(width: AppSizes.space12),
+                    Flexible(
+                        child: Text(title,
+                            style: Theme.of(context).textTheme.bodyLarge)),
+                  ]),
+                  Text(
+                    '${value.round()} $unit',
+                    style: AppTypography.body1.copyWith(
+                      color: settingsAccent(context),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              )),
           Slider(
             value: value,
             min: min,
             max: max,
             divisions: (max - min).round(),
-            activeColor: AppColors.primary,
-            inactiveColor: AppColors.primary.withAlpha(40),
+            activeColor: settingsAccent(context),
+            inactiveColor: settingsAccent(context).withAlpha(40),
             onChanged: onChanged,
           ),
         ],

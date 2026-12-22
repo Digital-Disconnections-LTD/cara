@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show Value, BooleanExpressionOperators;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +11,7 @@ import '../../../core/constants/symptom_definitions.dart';
 import '../../../core/enums/flow_color.dart';
 import '../../../core/enums/flow_intensity.dart';
 import '../../../core/enums/symptom_severity.dart';
+import '../../../core/utils/date_utils.dart';
 import '../../../data/database/app_database.dart';
 import '../../../data/models/daily_note_model.dart';
 import '../../../data/models/period_log_model.dart';
@@ -18,6 +19,7 @@ import '../../../data/models/symptom_entry_model.dart';
 import '../../../providers/calendar_providers.dart';
 import '../../../providers/cycle_providers.dart';
 import '../../../providers/database_provider.dart';
+import '../../../providers/period_action_providers.dart';
 import '../../../providers/symptom_providers.dart';
 import '../../shared/widgets/sola_button.dart';
 import '../../shared/widgets/sola_scaffold.dart';
@@ -60,6 +62,9 @@ class _LogScreenState extends ConsumerState<LogScreen> {
 
   bool _isLoading = true;
   bool _isSaving = false;
+  bool _loadFailed = false;
+  bool _symptomsEdited = false;
+  bool _periodEdited = false;
   String? _saveError;
 
   int? _existingPeriodLogId;
@@ -86,8 +91,8 @@ class _LogScreenState extends ConsumerState<LogScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _loadExistingData() async {
-    final date = ref.read(selectedDateProvider);
     if (!mounted) return;
+    final date = ref.read(selectedDateProvider);
     setState(() {
       _editingDate = date;
       _isLoading = true;
@@ -95,55 +100,42 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     });
 
     try {
-      final periodLogDao = ref.read(periodLogDaoProvider);
+      await ref.read(databaseProvider.future);
+      if (!mounted) return;
       final symptomDao = ref.read(symptomDaoProvider);
       final dailyNoteDao = ref.read(dailyNoteDaoProvider);
 
       final results = await Future.wait([
-        periodLogDao.getLogsForDateRange(date, date),
+        ref.read(selectedPeriodLogProvider.future),
         symptomDao.getEntriesForDate(date),
         dailyNoteDao.getNoteForDate(date),
       ]);
 
-      final periodLogs = results[0] as List<PeriodLogModel>;
+      final log = results[0] as PeriodLogModel?;
       final symptomEntries = results[1] as List<SymptomEntryModel>;
       final note = results[2] as DailyNoteModel?;
 
       if (!mounted) return;
 
-      bool isPeriodDay = false;
-      int? existingPeriodLogId;
-      FlowIntensity intensity = FlowIntensity.medium;
-      FlowColor? flowColor;
-
-      if (periodLogs.isNotEmpty) {
-        final log = periodLogs.first;
-        existingPeriodLogId = log.id;
-        isPeriodDay = true;
-        intensity = log.flowIntensity;
-        flowColor = log.flowColor;
-      }
-
       final selectionMap = <String, SymptomSeverity?>{};
       for (final entry in symptomEntries) {
-        final symptomName = entry.symptom?.name ?? '';
-        if (symptomName.isEmpty) continue;
-        try {
-          final def = kSymptomDefinitions.firstWhere(
-            (d) => d.name.toLowerCase() == symptomName.toLowerCase(),
-          );
-          selectionMap[def.id] = entry.severity;
-        } catch (_) {
-          // Symptom in DB not in canonical list; skip.
+        final name = entry.symptom?.name.toLowerCase();
+        for (final def in kSymptomDefinitions) {
+          if (def.id == name || def.name.toLowerCase() == name) {
+            selectionMap[def.id] = entry.severity;
+          }
         }
       }
 
       setState(() {
         _editingDate = date;
-        _isPeriodDay = isPeriodDay;
-        _existingPeriodLogId = existingPeriodLogId;
-        _intensity = intensity;
-        _flowColor = flowColor;
+        _loadFailed = false;
+        _symptomsEdited = false;
+        _periodEdited = false;
+        _isPeriodDay = log != null;
+        _existingPeriodLogId = log?.id;
+        _intensity = log?.flowIntensity ?? FlowIntensity.medium;
+        _flowColor = log?.flowColor;
         _symptomSelections = selectionMap;
         _notesController.text = note?.content ?? '';
         _isLoading = false;
@@ -152,7 +144,7 @@ class _LogScreenState extends ConsumerState<LogScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _saveError = 'Failed to load data. Please try again.';
+        _loadFailed = true;
       });
     }
   }
@@ -162,7 +154,12 @@ class _LogScreenState extends ConsumerState<LogScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _save() async {
-    if (_isSaving) return;
+    if (_isSaving || _loadFailed) return;
+    if (_isPeriodDay &&
+        SolaDateUtils.calendarDaysBetween(DateTime.now(), _editingDate) > 0) {
+      setState(() => _saveError = 'Choose today or a past date for bleeding.');
+      return;
+    }
     setState(() {
       _isSaving = true;
       _saveError = null;
@@ -173,8 +170,7 @@ class _LogScreenState extends ConsumerState<LogScreen> {
       final periodLogDao = ref.read(periodLogDaoProvider);
       final symptomDao = ref.read(symptomDaoProvider);
       final dailyNoteDao = ref.read(dailyNoteDaoProvider);
-      final cycleDetectionService =
-          ref.read(cycleDetectionServiceProvider);
+      final cycleDetectionService = ref.read(cycleDetectionServiceProvider);
 
       final dateStr = _editingDate.toIso8601String().substring(0, 10);
       final now = DateTime.now().toIso8601String();
@@ -183,7 +179,7 @@ class _LogScreenState extends ConsumerState<LogScreen> {
 
       await db.transaction(() async {
         // -- Period log ---------------------------------------------------
-        if (_isPeriodDay) {
+        if (_periodEdited && _isPeriodDay) {
           if (savedPeriodLogId != null) {
             await periodLogDao.updateLog(
               savedPeriodLogId!,
@@ -205,40 +201,45 @@ class _LogScreenState extends ConsumerState<LogScreen> {
               ),
             );
           }
-        } else if (savedPeriodLogId != null) {
+        } else if (_periodEdited && savedPeriodLogId != null) {
           await periodLogDao.deleteLog(savedPeriodLogId!);
           savedPeriodLogId = null;
         }
 
         // -- Cycle detection (inside the transaction) -------------------
-        await cycleDetectionService.processLog(_editingDate, _isPeriodDay);
+        if (_periodEdited) {
+          await cycleDetectionService.processLog(_editingDate, _isPeriodDay);
+        }
 
-        // -- Symptom entries (replace strategy) ---------------------------
-        await symptomDao.deleteEntriesForDate(_editingDate);
-
-        final symptoms = await symptomDao.getAllSymptoms();
-        final selectedEntries = <SymptomEntriesTableCompanion>[];
-
-        for (final def in kSymptomDefinitions) {
-          final severity = _symptomSelections[def.id];
-          if (severity == null) continue;
-          try {
-            final symptomModel = symptoms.firstWhere(
-              (s) => s.name.toLowerCase() == def.name.toLowerCase(),
-            );
-            selectedEntries.add(SymptomEntriesTableCompanion(
+        // Some older symptom names are absent from the grid. Leave entries
+        // the user could not see or edit intact.
+        if (_symptomsEdited) {
+          final symptoms = await symptomDao.getAllSymptoms();
+          final editedIds = <int>[];
+          final entries = <SymptomEntriesTableCompanion>[];
+          for (final symptom in symptoms) {
+            final name = symptom.name.toLowerCase();
+            final definition = kSymptomDefinitions
+                .where(
+                  (def) => def.id == name || def.name.toLowerCase() == name,
+                )
+                .firstOrNull;
+            if (definition == null) continue;
+            editedIds.add(symptom.id);
+            final severity = _symptomSelections[definition.id];
+            if (severity == null) continue;
+            entries.add(SymptomEntriesTableCompanion(
               date: Value(dateStr),
-              symptomId: Value(symptomModel.id),
+              symptomId: Value(symptom.id),
               severity: Value(severity.value),
               createdAt: Value(now),
             ));
-          } catch (_) {
-            // Symptom definition not seeded; skip gracefully.
           }
-        }
-
-        if (selectedEntries.isNotEmpty) {
-          await symptomDao.insertEntries(selectedEntries);
+          await (db.delete(db.symptomEntriesTable)
+                ..where((t) =>
+                    t.date.equals(dateStr) & t.symptomId.isIn(editedIds)))
+              .go();
+          await symptomDao.insertEntries(entries);
         }
 
         // -- Daily note ---------------------------------------------------
@@ -253,19 +254,13 @@ class _LogScreenState extends ConsumerState<LogScreen> {
         }
       });
 
-      setState(() => _existingPeriodLogId = savedPeriodLogId);
-
-      ref.read(monthDataCacheProvider.notifier).invalidateMonth(_editingDate);
+      if (!mounted) return;
+      _existingPeriodLogId = savedPeriodLogId;
+      _periodEdited = false;
+      _symptomsEdited = false;
+      refreshAfterLog(ref);
       ref.invalidate(daySymptomEntriesProvider(_editingDate));
-
-      // -- Prediction recalculation + notification rescheduling ---------
-      // Invalidate completedCyclesProvider so the next read pulls the newly
-      // saved period log from the database.  Then kick the 5-second
-      // debounced recalculate which (via onRecalculate in
-      // cyclePredictionServiceProvider) will refresh the prediction and
-      // call NotificationScheduler.rescheduleAll automatically.
-      ref.invalidate(completedCyclesProvider);
-      await ref.read(cyclePredictionServiceProvider).recalculate();
+      ref.invalidate(symptomStatsProvider);
 
       HapticFeedback.heavyImpact();
 
@@ -303,9 +298,29 @@ class _LogScreenState extends ConsumerState<LogScreen> {
   Widget build(BuildContext context) {
     final selectedDate = ref.watch(selectedDateProvider);
 
-    if (!_isLoading && selectedDate != _editingDate) {
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => _loadExistingData());
+    // Calendar actions add missing logs only. Keep unsaved notes and
+    // symptoms intact when returning to this tab from the calendar.
+    ref.listen(selectedPeriodLogProvider, (_, next) {
+      final log = next.value;
+      if (_isLoading ||
+          _isSaving ||
+          !next.hasValue ||
+          next.isLoading ||
+          _editingDate != selectedDate ||
+          log?.id == _existingPeriodLogId) {
+        return;
+      }
+      setState(() {
+        _periodEdited = false;
+        _existingPeriodLogId = log?.id;
+        _isPeriodDay = log != null;
+        _intensity = log?.flowIntensity ?? FlowIntensity.medium;
+        _flowColor = log?.flowColor;
+      });
+    });
+
+    if (!_isLoading && !_isSaving && selectedDate != _editingDate) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadExistingData());
     }
 
     return SolaScaffold(
@@ -314,11 +329,16 @@ class _LogScreenState extends ConsumerState<LogScreen> {
       child: _isLoading
           ? const Center(
               child: CircularProgressIndicator(
-                valueColor:
-                    AlwaysStoppedAnimation<Color>(AppColors.primary),
+                valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
               ),
             )
-          : _buildContent(),
+          : _loadFailed
+              ? Center(
+                  child: TextButton(
+                  onPressed: _loadExistingData,
+                  child: const Text('Could not load this day. Try again'),
+                ))
+              : AbsorbPointer(absorbing: _isSaving, child: _buildContent()),
     );
   }
 
@@ -334,21 +354,36 @@ class _LogScreenState extends ConsumerState<LogScreen> {
           _SectionCard(
             child: PeriodToggle(
               isPeriodDay: _isPeriodDay,
-              onToggle: (v) => setState(() => _isPeriodDay = v),
+              onToggle: (v) => setState(() {
+                _periodEdited = true;
+                _isPeriodDay = v;
+              }),
               selectedIntensity: _intensity,
-              onIntensityChanged: (v) => setState(() => _intensity = v),
+              onIntensityChanged: (v) => setState(() {
+                _periodEdited = true;
+                _intensity = v;
+              }),
               selectedColor: _flowColor,
-              onColorChanged: (v) => setState(() => _flowColor = v),
+              onColorChanged: (v) => setState(() {
+                _periodEdited = true;
+                _flowColor = v;
+              }),
             ),
           ),
+          if (!_isPeriodDay &&
+              ref.watch(activePeriodStartProvider).value == _editingDate)
+            const Text(
+                'Saving will cancel period tracking. Other days will stay as logged.'),
           const SizedBox(height: AppSizes.sectionGap),
           const _SectionHeader(label: 'Symptoms'),
           const SizedBox(height: AppSizes.space12),
           _SectionCard(
             child: SymptomGrid(
               selections: _symptomSelections,
-              onChanged: (updated) =>
-                  setState(() => _symptomSelections = updated),
+              onChanged: (updated) => setState(() {
+                _symptomsEdited = true;
+                _symptomSelections = updated;
+              }),
             ),
           ),
           const SizedBox(height: AppSizes.sectionGap),
@@ -379,7 +414,7 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final target = DateTime(date.year, date.month, date.day);
-    final diff = target.difference(today).inDays;
+    final diff = SolaDateUtils.calendarDaysBetween(today, target);
     if (diff == 0) return 'Today';
     if (diff == -1) return 'Yesterday';
     if (diff == 1) return 'Tomorrow';

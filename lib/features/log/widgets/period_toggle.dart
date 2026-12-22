@@ -59,7 +59,7 @@ class PeriodToggle extends StatelessWidget {
                   Text('Period day', style: AppTypography.body1),
                   const SizedBox(height: AppSizes.space2),
                   Text(
-                    isPeriodDay ? 'Tap to turn off' : 'Tap to log today as a period day',
+                    isPeriodDay ? 'Tap to turn off' : 'Mark this date as a period day',
                     style: AppTypography.caption,
                   ),
                 ],

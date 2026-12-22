@@ -1,11 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
-import '../data/database/daos/cycle_dao.dart';
+import '../core/utils/date_utils.dart';
 import '../data/models/cycle_model.dart';
 import '../data/models/cycle_prediction_model.dart';
 import '../data/models/day_data_model.dart';
-import '../data/models/month_data_model.dart';
 import '../data/models/period_log_model.dart';
 import '../data/models/symptom_entry_model.dart';
 import '../services/cycle/phase_calculator.dart';
@@ -23,127 +22,87 @@ final focusedMonthProvider = StateProvider<DateTime>((ref) {
   return DateTime(now.year, now.month, now.day);
 });
 
-final monthDataCacheProvider = StateNotifierProvider<MonthDataCacheNotifier,
-    Map<String, Map<DateTime, DayDataModel>>>((ref) {
-  return MonthDataCacheNotifier(ref);
+/// Keep only the visible months in memory. Cache logged data independently
+/// so an estimate arriving after a month query cannot leave a stale calendar.
+final monthDataCacheProvider = FutureProvider.autoDispose
+    .family<Map<DateTime, DayDataModel>, DateTime>((ref, month) async {
+  final data = await ref.watch(cycleDaoProvider).getMonthData(month);
+  final logs = <DateTime, PeriodLogModel>{
+    for (final log in data.periodLogs) log.date: log,
+  };
+  final symptoms = <DateTime, List<SymptomEntryModel>>{};
+  for (final entry in data.symptomEntries) {
+    symptoms.putIfAbsent(entry.date, () => []).add(entry);
+  }
+  final lastDay = DateTime(month.year, month.month + 1, 0).day;
+  final starts = data.periodStarts.toSet();
+  final days = <DateTime, DayDataModel>{};
+  for (var day = 1; day <= lastDay; day++) {
+    final date = DateTime(month.year, month.month, day);
+    days[date] = DayDataModel(
+      date: date,
+      periodLog: logs[date],
+      isPeriodStart: starts.contains(date),
+      symptomEntries: symptoms[date] ?? const [],
+    );
+  }
+  return days;
 });
 
-class MonthDataCacheNotifier
-    extends StateNotifier<Map<String, Map<DateTime, DayDataModel>>> {
-  MonthDataCacheNotifier(this._ref) : super({}) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    _loadMonthIfMissing(today);
-    _loadMonthIfMissing(DateTime(today.year, today.month - 1));
-    _loadMonthIfMissing(DateTime(today.year, today.month + 1));
-  }
+final dayDataProvider =
+    Provider.autoDispose.family<DayDataModel?, DateTime>((ref, date) {
+  final month = DateTime(date.year, date.month);
+  final day = ref
+      .watch(monthDataCacheProvider(month))
+      .value?[DateTime(date.year, date.month, date.day)];
+  if (day == null) return null;
+  return calendarDay(
+    day,
+    ref.watch(currentCycleProvider).value,
+    ref.watch(predictionProvider).value,
+  );
+});
 
-  final Ref _ref;
-
-  Future<void> loadMonth(DateTime focusedMonth) async {
-    final prev = DateTime(focusedMonth.year, focusedMonth.month - 1);
-    final next = DateTime(focusedMonth.year, focusedMonth.month + 1);
-    final keysToKeep = {_monthKey(prev), _monthKey(focusedMonth), _monthKey(next)};
-    if (state.keys.any((k) => !keysToKeep.contains(k))) {
-      final pruned = Map<String, Map<DateTime, DayDataModel>>.from(state)
-        ..removeWhere((k, _) => !keysToKeep.contains(k));
-      state = pruned;
-    }
-    await Future.wait([
-      _loadMonthIfMissing(prev),
-      _loadMonthIfMissing(focusedMonth),
-      _loadMonthIfMissing(next),
-    ]);
-  }
-
-  void invalidateMonth(DateTime month) {
-    final key = _monthKey(month);
-    if (state.containsKey(key)) {
-      state = Map<String, Map<DateTime, DayDataModel>>.from(state)..remove(key);
-    }
-  }
-
-  Future<void> _loadMonthIfMissing(DateTime month) async {
-    final key = _monthKey(month);
-    if (state.containsKey(key)) return;
-    final CycleDao cycleDao;
-    try {
-      cycleDao = _ref.read(cycleDaoProvider);
-    } catch (_) { return; }
-    final MonthData monthData;
-    try {
-      monthData = await cycleDao.getMonthData(month);
-    } catch (_) { return; }
-    final currentCycle = _ref.read(currentCycleProvider).value;
-    final prediction = _ref.read(predictionProvider).value;
-    final dayMap = _buildDayMap(month, monthData, currentCycle, prediction);
-    state = Map<String, Map<DateTime, DayDataModel>>.from(state)..[key] = dayMap;
-  }
-
-  Map<DateTime, DayDataModel> _buildDayMap(
-    DateTime month, MonthData monthData,
-    CycleModel? currentCycle, CyclePredictionModel? prediction) {
-    final lastDay = DateTime(month.year, month.month + 1, 0).day;
-    final logsByDate = <String, PeriodLogModel>{};
-    for (final log in monthData.periodLogs) {
-      logsByDate[_dateKey(log.date)] = log;
-    }
-    final entriesByDate = <String, List<SymptomEntryModel>>{};
-    for (final entry in monthData.symptomEntries) {
-      entriesByDate.putIfAbsent(_dateKey(entry.date), () => []).add(entry);
-    }
-    final result = <DateTime, DayDataModel>{};
-    for (var day = 1; day <= lastDay; day++) {
-      final date = DateTime(month.year, month.month, day);
-      final periodLog = logsByDate[_dateKey(date)];
-      final symptoms = entriesByDate[_dateKey(date)] ?? [];
-      CyclePhase? phase;
-      var isPredicted = false;
-      int? cycleDay;
-      if (currentCycle != null) {
-        final dayInCycle = date.difference(currentCycle.startDate).inDays + 1;
-        if (dayInCycle >= 1) {
-          cycleDay = dayInCycle;
-          final cycleLength = currentCycle.cycleLength ??
-              (prediction != null
-                  ? prediction.predictedStart.difference(currentCycle.startDate).inDays
-                  : 28);
-          final periodLength = currentCycle.periodLength ?? 5;
-          phase = PhaseCalculator.calculatePhaseForDay(dayInCycle, periodLength, cycleLength);
-        }
+DayDataModel calendarDay(
+  DayDataModel day,
+  CycleModel? current,
+  CyclePredictionModel? prediction,
+) {
+  final date = day.date;
+  final recorded = day.periodLog != null || day.isPeriodStart;
+  final predicted = !recorded &&
+      prediction != null &&
+      SolaDateUtils.isInRange(
+          date, prediction.predictedStart, prediction.predictedEnd);
+  final fertile = !recorded &&
+      !predicted &&
+      prediction != null &&
+      SolaDateUtils.isInRange(
+          date, prediction.fertileWindowStart, prediction.fertileWindowEnd);
+  CyclePhase? phase;
+  int? cycleDay;
+  if (recorded || predicted) phase = CyclePhase.menstrual;
+  if (current != null &&
+      !date.isBefore(current.startDate) &&
+      (prediction == null || date.isBefore(prediction.predictedStart))) {
+    cycleDay = SolaDateUtils.calendarDaysBetween(current.startDate, date) + 1;
+    if (prediction != null) {
+      final length = SolaDateUtils.calendarDaysBetween(
+          current.startDate, prediction.predictedStart);
+      final duration = current.periodLength ??
+          SolaDateUtils.calendarDaysBetween(
+                  prediction.predictedStart, prediction.predictedEnd) +
+              1;
+      if (length >= 20 && duration >= 1 && duration < length) {
+        phase ??=
+            PhaseCalculator.calculatePhaseForDay(cycleDay, duration, length);
       }
-      if (prediction != null &&
-          !date.isBefore(prediction.predictedStart) &&
-          !date.isAfter(prediction.predictedEnd)) {
-        isPredicted = true;
-        phase ??= CyclePhase.menstrual;
-      }
-      result[date] = DayDataModel(
-        date: date, periodLog: periodLog, symptomEntries: symptoms,
-        phase: phase, isPredicted: isPredicted, cycleDay: cycleDay,
-      );
     }
-    return result;
   }
-
-  static String _monthKey(DateTime dt) {
-    final m = dt.month.toString().padLeft(2, '0');
-    return "${dt.year}-$m";
-  }
-
-  static String _dateKey(DateTime dt) {
-    final m = dt.month.toString().padLeft(2, '0');
-    final d = dt.day.toString().padLeft(2, '0');
-    return "${dt.year}-$m-$d";
-  }
+  return day.copyWith(
+    phase: phase,
+    isPredicted: predicted,
+    isFertile: fertile,
+    cycleDay: cycleDay,
+  );
 }
-
-final dayDataProvider = Provider.family<DayDataModel?, DateTime>((ref, date) {
-  final cache = ref.watch(monthDataCacheProvider);
-  final m = date.month.toString().padLeft(2, '0');
-  final monthKey = "${date.year}-$m";
-  final monthMap = cache[monthKey];
-  if (monthMap == null) return null;
-  final normalised = DateTime(date.year, date.month, date.day);
-  return monthMap[normalised];
-});

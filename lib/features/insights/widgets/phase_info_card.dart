@@ -1,148 +1,166 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:math' as math;
 
-import '../../../core/constants/app_colors.dart';
-import '../../../core/constants/app_sizes.dart';
-import '../../../core/constants/app_typography.dart';
+import 'package:flutter/material.dart';
+
 import '../../../core/constants/phase_tips.dart';
 import '../../../core/enums/cycle_phase.dart';
-import '../../../data/models/cycle_model.dart';
-import '../../../providers/cycle_providers.dart';
 import '../../../services/cycle/phase_calculator.dart';
+import '../cycle_breakdown.dart';
+import 'insight_card.dart';
 
-/// Displays the current cycle phase, phase day, and a phase-appropriate tip.
-///
-/// Shows a color-coded card matching the current phase (menstrual, follicular,
-/// ovulatory, luteal). Tip is selected by cycling through [kPhaseTips] using
-/// the current day-of-year as the rotation index so it feels fresh daily.
-///
-/// Shown at the top of [InsightsScreen].
-class PhaseInfoCard extends ConsumerWidget {
-  const PhaseInfoCard({super.key});
+class PhaseInfoCard extends StatelessWidget {
+  const PhaseInfoCard(
+      {super.key,
+      required this.cycle,
+      required this.day,
+      required this.fromSettings,
+      required this.periodLogged});
+
+  final CycleBreakdown cycle;
+  final int day;
+  final bool fromSettings;
+  final bool periodLogged;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final currentCycleAsync = ref.watch(currentCycleProvider);
-
-    return currentCycleAsync.when(
-      loading: () => _buildSkeleton(),
-      error: (_, __) => _buildEmpty(),
-      data: (cycle) {
-        if (cycle == null) return _buildEmpty();
-        return _buildCard(cycle);
-      },
-    );
-  }
-
-  Widget _buildCard(CycleModel cycle) {
-    final phase = cycle.currentPhase ?? CyclePhase.follicular;
-    final cycleDay = cycle.cycleDay ?? 1;
-    final phaseColor = PhaseCalculator.getPhaseColor(phase);
-    final tips = kPhaseTips[phase] ?? [];
-    final tip = tips.isNotEmpty
-        ? tips[DateTime.now().dayOfYear % tips.length]
-        : '';
-
-    return Semantics(
-      label: '${phase.description}, day $cycleDay of cycle',
-      child: Container(
-        width: double.infinity,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final phase = cycle.phaseAt(day);
+    final source = fromSettings ? 'settings' : 'history';
+    final span = dateSpan(cycle.start, cycle.date(cycle.length));
+    return InsightCard(
+      'Current cycle',
+      trailing: DecoratedBox(
         decoration: BoxDecoration(
-          color: phaseColor.withAlpha(26),
-          borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-          border: Border.all(color: phaseColor.withAlpha(77), width: 1.5),
+          borderRadius: BorderRadius.circular(30),
+          color: chartPlum(context).withAlpha(26),
         ),
-        padding: const EdgeInsets.all(AppSizes.cardPadding),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: phaseColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: AppSizes.space8),
-                Text(
-                  phase.description,
-                  style: AppTypography.heading3.copyWith(color: phaseColor),
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSizes.space8,
-                    vertical: AppSizes.space4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: phaseColor.withAlpha(51),
-                    borderRadius: BorderRadius.circular(AppSizes.radiusPill),
-                  ),
-                  child: Text(
-                    'Day $cycleDay',
-                    style: AppTypography.chip.copyWith(color: phaseColor),
-                  ),
-                ),
-              ],
-            ),
-            if (tip.isNotEmpty) ...[
-              const SizedBox(height: AppSizes.space12),
-              Text(
-                tip,
-                style: AppTypography.body2.copyWith(
-                  color: AppColors.textSecondary,
-                  height: 1.5,
-                ),
-              ),
-            ],
-          ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 10),
+          child: Text('Day $day',
+              style: theme.textTheme.titleSmall!
+                  .copyWith(color: chartPlum(context))),
         ),
       ),
-    );
-  }
-
-  Widget _buildEmpty() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppSizes.cardPadding),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-        border: Border.all(color: AppColors.divider),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Current Phase', style: AppTypography.heading3),
-          const SizedBox(height: AppSizes.space8),
-          Text(
-            'Start logging your period to see your current cycle phase.',
-            style: AppTypography.body2.copyWith(color: AppColors.textSecondary),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSkeleton() {
-    return Container(
-      width: double.infinity,
-      height: 96,
-      decoration: BoxDecoration(
-        color: AppColors.divider.withAlpha(102),
-        borderRadius: BorderRadius.circular(AppSizes.radiusCard),
-      ),
+      subtitle: '$span  ·  ${days(cycle.length)} estimated',
+      child: Column(children: [
+        LayoutBuilder(builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+          final count = constraints.maxWidth >= 288 * scale
+              ? 4
+              : constraints.maxWidth >= 132 * scale
+                  ? 2
+                  : 1;
+          final width = constraints.maxWidth / count;
+          return Wrap(runSpacing: 16, children: [
+            for (final item in CyclePhase.values)
+              SizedBox(
+                  width: width,
+                  child: _PhaseRing(
+                    phase: item,
+                    cycle: cycle,
+                    active: phase == item,
+                    size: math.min(width - 10, 70 * scale),
+                  )),
+          ]);
+        }),
+        const SizedBox(height: 14),
+        Text(
+          day > cycle.length
+              ? 'Your cycle has passed the estimate. Log your next period to update it.'
+              : '${periodLogged ? "Period logged. Other dates" : "Dates"} estimated from your $source.',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall!
+              .copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+      ]),
     );
   }
 }
 
-extension on DateTime {
-  /// Returns the day of the year (1-indexed).
-  int get dayOfYear {
-    final startOfYear = DateTime(year, 1, 1);
-    return difference(startOfYear).inDays + 1;
+class _PhaseRing extends StatelessWidget {
+  const _PhaseRing(
+      {required this.phase,
+      required this.cycle,
+      required this.active,
+      required this.size});
+  final CyclePhase phase;
+  final CycleBreakdown cycle;
+  final bool active;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = PhaseCalculator.getPhaseColor(phase);
+    final span = cycle.range(phase);
+    final duration = cycle.duration(phase);
+    final dates = span == null
+        ? 'Unknown'
+        : dateSpan(cycle.date(span.$1), cycle.date(span.$2));
+    final label = phaseName(phase);
+    return Semantics(
+      excludeSemantics: true,
+      label:
+          '${active ? "Today, " : ""}$label, ${duration == null ? "unavailable" : "${days(duration)}, $dates"}',
+      child: Column(children: [
+        Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: active ? color.withAlpha(28) : null,
+            shape: BoxShape.circle,
+          ),
+          child: Stack(alignment: Alignment.center, children: [
+            Positioned.fill(
+                child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: CircularProgressIndicator(
+                value: ((duration ?? 0) / cycle.length).clamp(0, 1),
+                strokeWidth: 5,
+                strokeCap: StrokeCap.round,
+                backgroundColor: color.withAlpha(44),
+                color: color,
+              ),
+            )),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(children: [
+                    Text(duration?.toString() ?? '–',
+                        style: theme.textTheme.headlineMedium!
+                            .copyWith(height: 1)),
+                    if (duration != null)
+                      Text(duration == 1 ? 'day' : 'days',
+                          style: theme.textTheme.bodySmall!.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant)),
+                  ])),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        Text(label, style: theme.textTheme.titleSmall!.copyWith(fontSize: 13)),
+        Text(dates,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall!
+                .copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      ]),
+    );
+  }
+}
+
+class PhaseTip extends StatelessWidget {
+  const PhaseTip({super.key, required this.phase, required this.day});
+  final CyclePhase phase;
+  final int day;
+
+  @override
+  Widget build(BuildContext context) {
+    final tips = kPhaseTips[phase]!;
+    return InsightCard(
+      'Today’s estimated phase',
+      subtitle: phase.description,
+      child: Text(tips[day % tips.length]),
+    );
   }
 }

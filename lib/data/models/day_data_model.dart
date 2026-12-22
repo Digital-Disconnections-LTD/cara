@@ -23,6 +23,9 @@ abstract class DayDataModel with _$DayDataModel {
     /// Period log for this day. Null if the user did not log a period.
     PeriodLogModel? periodLog,
 
+    /// Includes a start entered in setup without a recorded flow.
+    @Default(false) bool isPeriodStart,
+
     /// All symptom entries logged for this day. Empty if none.
     @Default([]) List<SymptomEntryModel> symptomEntries,
 
@@ -34,6 +37,9 @@ abstract class DayDataModel with _$DayDataModel {
 
     /// Whether this day is within a predicted (not confirmed) period range.
     @Default(false) bool isPredicted,
+
+    /// Whether this day falls in the estimated fertile window.
+    @Default(false) bool isFertile,
 
     /// Day number within the current cycle (1-based). Null if no cycle data.
     int? cycleDay,

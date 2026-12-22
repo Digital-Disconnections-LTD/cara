@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:sqlcipher_flutter_libs/sqlcipher_flutter_libs.dart';
+import 'package:sqlite3/open.dart';
 
 import 'migrations/schema_v1.dart';
 import 'tables/cycles_table.dart';
@@ -98,25 +100,40 @@ class AppDatabase extends _$AppDatabase {
     // This is the format SQLCipher expects for the raw-key PRAGMA.
     final hexKey = _bytesToHex(encryptionKey);
 
-    return AppDatabase(
+    // Older Android versions may need the platform channel on the main
+    // isolate to load the native library before Drift starts its worker.
+    await applyWorkaroundToOpenSqlCipherOnOldAndroidVersions();
+    final database = AppDatabase(
       NativeDatabase.createInBackground(
         file,
-        // The setup callback runs on the background isolate before Drift
-        // executes any statement. We apply the key pragma here so SQLCipher
-        // can decrypt the file header before the first SELECT/INSERT.
-        //
-        // Raw-key pragma format: PRAGMA key = "x'<64-char hex>'";
-        // This bypasses PBKDF2 derivation and saves ~200 ms (Karla Note 4).
-        //
-        // The callback's parameter type (Database from package:sqlite3) is
-        // inferred by Dart — no explicit import of sqlite3 is needed here.
-        // A String is a primitive Dart type and is safely transportable across
-        // isolate boundaries — capturing hexKey in this closure is correct.
+        isolateSetup: () {
+          // sqlite3 resolves native libraries per isolate. On iOS the
+          // SQLCipher pod provides these symbols directly.
+          open.overrideFor(OperatingSystem.android, openCipherOnAndroid);
+        },
         setup: (db) {
+          // Ordinary SQLite silently ignores PRAGMA key. Verify the loaded
+          // engine before any user data or schema can be written.
+          final version = db.select('PRAGMA cipher_version;');
+          if (version.isEmpty ||
+              (version.first.values.first as String? ?? '').isEmpty) {
+            throw StateError(
+                'SQLCipher is unavailable. Database access refused.');
+          }
           db.execute("PRAGMA key = \"x'$hexKey'\";");
         },
       ),
     );
+
+    // Force Drift's lazy connection and schema check before publishing a
+    // ready database to providers. Never replace an unreadable database.
+    try {
+      await database.customSelect('SELECT 1').getSingle();
+      return database;
+    } catch (_) {
+      await database.close();
+      rethrow;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -129,7 +146,23 @@ class AppDatabase extends _$AppDatabase {
   /// instance via [connect] if access is required again (e.g. after the user
   /// rotates their encryption key during a data-delete flow).
   @override
-  Future<void> close() => super.close();
+  Future<void> close() => _closing ??= super.close();
+  Future<void>? _closing;
+
+  /// Never open a locked database just to remove it.
+  Future<void> eraseForConfirmedReset() async {
+    await close();
+    await eraseClosedDatabaseFiles();
+  }
+
+  /// Only after a verified full reset, with no live SQLite worker.
+  static Future<void> eraseClosedDatabaseFiles() async {
+    final dir = await getApplicationDocumentsDirectory();
+    for (final suffix in const ['-shm', '-wal', '-journal', '']) {
+      final file = File('${dir.path}/sola.db$suffix');
+      if (await file.exists()) await file.delete();
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Private helpers
